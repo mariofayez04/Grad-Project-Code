@@ -82,6 +82,16 @@ def test_password_with_special_characters_is_encoded(monkeypatch):
     assert conninfo_to_dict(db.database_url())["password"] == "ab/cd"
 
 
+def test_connection_summary_never_shows_the_password():
+    host = "aws-1-eu-central-1.pooler.supabase.com"
+    line = db.describe_url(f"postgresql://postgres.ref:Secret123@{host}:6543/postgres")
+    assert "Secret123" not in line and "password: 9 characters" in line and f"host={host} port=6543" in line
+    assert "placeholder" in db.describe_url(f"postgresql://postgres.ref:[YOUR-PASSWORD]@{host}:6543/postgres")
+    assert "brackets" in db.describe_url(db._encode_password(f"postgresql://postgres.ref:[Secret123]@{host}:6543/postgres"))
+    line = db.describe_url('.venv\\Scripts\\python.exe -c "import psycopg"')   # the wrong thing pasted
+    assert "unreadable" in line and "psycopg" not in line
+
+
 def test_sign_up_keeps_no_password_here(supabase):
     uid = db.create_user(person(), "Mona@Example.com", PASSWORD)
     assert supabase.users == {"mona@example.com": ("uuid-1", PASSWORD)}

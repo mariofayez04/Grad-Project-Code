@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -188,12 +189,36 @@ LOCK_TABLES_SQL = [f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY" for t in TABLES]
     "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated; END IF; END $$"]
 
 
+def describe_url(url):
+    """A summary of a connection string that is safe to log: everything but the password, of which only the length
+    is shown, plus plain warnings about the usual pasting mistakes. Compare it with the same line for a string that
+    is known to work:  python -c "from src.db import describe_url, _encode_password; print(describe_url(_encode_password(input())))" """
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        parts = conninfo_to_dict(url)
+    except Exception as e:  # the message could quote part of the value, so only its kind is shown
+        return f"unreadable connection string ({type(e).__name__}): it should start with postgresql://"
+    password = parts.get("password") or ""
+    notes = []
+    if not password:
+        notes.append("no password")
+    elif "YOUR-PASSWORD" in password.upper():
+        notes.append("the password is still the [YOUR-PASSWORD] placeholder")
+    elif "[" in password or "]" in password:
+        notes.append("the password contains [ or ] (were the brackets kept?)")
+    if any(c.isspace() for c in password):
+        notes.append("the password contains spaces")
+    return (f"user={parts.get('user')} host={parts.get('host')} port={parts.get('port')} dbname={parts.get('dbname')} "
+            f"password: {len(password)} characters" + "".join(f"; {n}" for n in notes))
+
+
 @lru_cache(maxsize=1)
 def _postgres_pool(url):
     """Connections are kept open, because each page refresh runs many queries. The check replaces a connection
     the database closed while idle. prepare_threshold=None: needed by connection poolers such as Neon's."""
     from psycopg.rows import dict_row
     from psycopg_pool import ConnectionPool
+    print("NutriPlan database:", describe_url(url), file=sys.stderr, flush=True)  # shows in the host's logs
     return ConnectionPool(url, min_size=1, max_size=5, open=True, check=ConnectionPool.check_connection,
                           kwargs={"row_factory": dict_row, "prepare_threshold": None})
 

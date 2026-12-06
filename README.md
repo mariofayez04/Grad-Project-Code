@@ -145,6 +145,9 @@ Notes:
 - A free Supabase project is paused after 7 days without activity. Press **Restore** in the Supabase dashboard
   before a demo if the site can't reach its database.
 - "Delete my account" removes the profile, its data and the Supabase Auth account together.
+- Each deploy stores about 1 GB on Vercel (images and functions, 10 GB free each). Pushes that only change the report,
+  tests, docs or evaluation files are not built (`ignoreCommand` in `vercel.json`); delete old deployments and images now and
+  then (Project → Deployments, Project → Images).
 
 To run the tests on Postgres, point them at a throwaway database (every test wipes it), never at the live project:
 `TEST_DATABASE_URL=postgresql://... python -m pytest tests -q`
