@@ -585,7 +585,7 @@ CHAPTERS = [
     ]},
     {"heading": "5.1 Findings", "blocks": [
         P("The main product is a working web application, available on a PC and on a hosted site where sign-up and sign-in were "
-          "confirmed by hand. All 306 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
+          "confirmed by hand. All 307 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
         Fig("fig_5_0_tests.png", "Figure 5-1", "A run of the automated test suite"),
         H3("5.1.1 Experimental Results"),
         P("**Accuracy.** Table 5-1 shows how close planned days came to their targets for 30 random users over 7 days. Calories had a mean "
