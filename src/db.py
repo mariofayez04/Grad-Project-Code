@@ -1,6 +1,6 @@
 """Phase 6: storage for users, weekly plans and the eaten / not-eaten checkboxes.
 
-SQLite on your own computer (data/app.db). With the DATABASE_URL setting: Postgres, for hosts whose disk isn't
+SQLite on your own computer (data/app.db). With the SUPABASE_DB_URL (or DATABASE_URL) setting: Postgres, for hosts whose disk isn't
 kept, such as Vercel. The queries below are written for both.
 
 Tables
@@ -152,8 +152,9 @@ def db_path():
 
 
 def database_url():
-    """The hosted Postgres database, if this server has one."""
-    return os.environ.get("DATABASE_URL", "")
+    """The hosted Postgres database, if this server has one. SUPABASE_DB_URL comes first: on Vercel the old Neon
+    integration keeps re-adding its own DATABASE_URL, which must not win over Supabase."""
+    return os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL", "")
 
 
 def _postgres_schema():

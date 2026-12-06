@@ -89,7 +89,7 @@ The port is bound to `127.0.0.1`, so only this PC can reach the app.
 ## Tests and evaluation
 
 ```bash
-python -m pytest tests -q     # 305 tests (~8 min)
+python -m pytest tests -q     # 306 tests (~7 min)
 python -m src.evaluate        # writes data/evaluation/results.md (~10-15 min)
 python -m src.simulate        # feedback-loop experiment only
 python -m src.heldout         # held-out sentences only
@@ -125,16 +125,17 @@ Supabase project `nutriplan` (Frankfurt, `eu-central-1`, free plan):
 2. **Connect → Transaction pooler:** copy the connection string (port 6543) and put the database password in it. If
    you don't know the password, reset it in **Project Settings → Database**. The direct connection doesn't work from
    Vercel (it needs IPv6).
-3. In Vercel, remove any old database integration (Neon) from the project, then set these environment variables and
-   redeploy:
+3. In Vercel, set these environment variables and redeploy:
    - `PORT` = `8501`
-   - `DATABASE_URL` = the transaction pooler connection string
+   - `SUPABASE_DB_URL` = the transaction pooler connection string (it wins over a `DATABASE_URL` that an old
+     database integration such as Neon may keep adding)
    - `SUPABASE_URL` = `https://jsytjujzsmbhuhfvavum.supabase.co`
    - `SUPABASE_PUBLISHABLE_KEY` = the publishable key (`sb_publishable_...`, Project Settings → API Keys; it is meant
      to be public)
 
 The app creates its tables by itself and turns on row level security for each one, so Supabase's public web API
-(the Data API) can't read them; only the app's own database connection can. Without `DATABASE_URL` the app uses
+(the Data API) can't read them; only the app's own database connection can. Without `SUPABASE_DB_URL` or
+`DATABASE_URL` the app uses
 `data/app.db`, and without the two `SUPABASE_` settings it checks passwords itself (salted PBKDF2 hashes), so your
 PC and the tests work offline.
 

@@ -305,7 +305,7 @@ CHAPTERS = [
           "the weekly cycle. Those from the first part of the report are refined here; the others were added during development."),
         Table("Table 3-1", "Functional requirements",
               ["ID", "The system shall"],
-              [["FR1", "Let a user create a private account with a name and a 4 to 8 digit PIN, sign in and out, agree to how their data is used, and delete the account."],
+              [["FR1", "Let a user create a private account with an email and a password, sign in and out, agree to how their data is used, and delete the account."],
                ["FR2", "Collect age, sex, weight, height, activity level, goal and meals per day, and let the user change them."],
                ["FR3", "Calculate daily calorie, protein, carbohydrate and fat targets, and reference values for six other nutrients."],
                ["FR4", "Provide an allergy checklist, read preferences and other allergies from free text, and show what it understood."],
@@ -330,8 +330,8 @@ CHAPTERS = [
               [["NFR1", "Accuracy", "Planned days stay close to targets: mean calorie error under 5%, and at least 90% of days within 10%."],
                ["NFR2", "Safety", "No food with a stated, understood allergen is served. Allergy rules do not depend on a machine learning model alone."],
                ["NFR3", "Performance", "A weekly plan is ready within 10 seconds, without a graphics card."],
-               ["NFR4", "Security", "PINs are stored only as salted hashes, and repeated wrong PINs lock the account for a time."],
-               ["NFR5", "Privacy", "Names cannot be discovered from the sign-in form, and an address alone cannot open a profile."],
+               ["NFR4", "Security", "Passwords are never stored in plain text, and repeated wrong passwords lock the account for a time."],
+               ["NFR5", "Privacy", "Emails cannot be discovered from the sign-in form, and an address alone cannot open a profile."],
                ["NFR6", "Usability", "Every feature is one click from the menu, in plain language, on a computer or phone screen."],
                ["NFR7", "Reliability", "Accounts and plans survive a server restart on the hosted version."],
                ["NFR8", "Portability", "Runs on Windows and Linux, on a PC or in a container, with the same database code."],
@@ -357,7 +357,7 @@ CHAPTERS = [
                ["pandas, NumPy, SciPy", "3.0, 2.5, 1.18", "Data handling and portion solving"],
                ["Transformers, PyTorch", "5.19, 2.14", "Running the NER model"],
                ["Sentence Transformers", "6.1", "Food embeddings"],
-               ["SQLite, PostgreSQL (Neon)", "Latest available", "Database on a PC, and on the hosted site"],
+               ["SQLite, Supabase (PostgreSQL, Auth)", "Latest available", "Databases on a PC and online; online sign-in"],
                ["fpdf2", "2.8", "PDF plans"],
                ["pytest", "Latest available", "Automated tests"],
                ["Docker, Vercel", "Latest available", "Packaging and free hosting"],
@@ -477,12 +477,12 @@ CHAPTERS = [
         Fig("fig_4_4_feedback.png", "Figure 4-4", "How each week teaches the next", 0.9),
     ]},
     {"heading": "4.2 Implementation", "blocks": [
-        P("The system was written in Python as 20 modules plus the interface, and version control kept every step."),
+        P("The system was written in Python as 21 modules plus the interface, and version control kept every step."),
         H3("4.2.1 Experimental Setup"),
         P("Development and evaluation ran on a Windows 11 laptop with an Intel Core i7-10750H processor and 16 GB of memory, using the "
           "processor only. Evaluation scripts use fixed random seeds, so results can be reproduced, and they save their results in "
           "data/evaluation. Simulated testers ran on a throwaway database, never the real one. The hosted version runs in a Docker "
-          "container on Vercel's free plan in Frankfurt, with a free Neon PostgreSQL database."),
+          "container on Vercel's free plan in Frankfurt, with a free Supabase database and sign-in."),
         H3("4.2.2 Description of Datasets"),
         P("Three data sources feed the system: 1) USDA SR Legacy, 2) a set of Egyptian dishes written for this project, and 3) the FoodBase "
           "corpus, used indirectly through the pre-trained NER model."),
@@ -535,7 +535,7 @@ CHAPTERS = [
                ["calculator.py, nutrients.py", "Targets, diet modes, nutrient reference values"], ["parser.py", "Reads free text into food rules"],
                ["embeddings.py", "Food vectors, computed once and saved"], ["planner.py", "Builds and re-plans meals; swap suggestions"],
                ["feedback.py", "Taste vector and penalties"], ["dishes.py", "Egyptian dishes from USDA ingredients"],
-               ["shopping.py, report.py, progress.py", "Shopping list, PDF plan, weight progress"], ["db.py", "SQLite or PostgreSQL storage; PIN security"],
+               ["shopping.py, report.py, progress.py", "Shopping list, PDF plan, weight progress"], ["db.py, auth.py", "SQLite or PostgreSQL storage; email sign-in"],
                ["evaluate.py, testers.py, heldout.py, portions.py", "Evaluation tools"]],
               [40, 60]),
         P("Three short pieces of code show the system's core. The function in Fig. 4-15 solves a meal's portions. Each row of the "
@@ -549,11 +549,12 @@ CHAPTERS = [
         P("The function in Fig. 4-17 is part of the safety layer. Health wording near a food overrules a softer label, except that "
           "a weak word such as \"stomach\" does not overrule a stated like, so \"yogurt is good for my stomach\" stays a like."),
         Fig("fig_4_7_code_health_upgrade.png", "Figure 4-17", "Health wording overrules softer labels (src/parser.py)"),
-        P("**Security.** PINs are stored only as salted PBKDF2-SHA256 hashes with 200,000 rounds. Five wrong PINs lock an account for five "
-          "minutes, and a wrong name and a wrong PIN give the same message. A page reload keeps the user signed in through a signed "
-          "link, so typing another user's number in the address opens nothing. New users must agree to how their data is used before "
-          "an account is created, and accounts made earlier are asked at their next sign-in. The Delete my account option asks for the "
-          "PIN, then permanently removes the person's profile, plans, weights and ratings."),
+        P("**Security.** Online, Supabase Auth checks the email and password, and the application keeps "
+          "only the account's identifier; on a PC, passwords are salted PBKDF2-SHA256 hashes with 200,000 rounds. Five wrong passwords "
+          "lock an account for five minutes, and an unknown email gives the same message as a wrong password. Row level security keeps "
+          "every table away from Supabase's public interface. A signed link keeps the user signed in after a reload; another "
+          "user's number alone opens nothing. New users must agree to how their data is used. Delete my account asks for the "
+          "password, then removes the account and all its data."),
     ]},
     {"heading": "4.3 Testing", "blocks": [
         P("Testing methods were chosen to suit each risk, as Table 4-4 shows. The results are presented in Chapter 5."),
@@ -561,7 +562,7 @@ CHAPTERS = [
               ["Method", "What it checks", "How"],
               [["Unit tests", "Formulas, parser, allergen tags, portions, learning", "pytest, against hand-calculated values and hand-labeled cases"],
                ["Integration tests", "Complete flows through the interface", "Streamlit's test tool: sign up, plan, swap, finish a week"],
-               ["Security tests", "PIN handling and private links", "Wrong PINs, locking, altered links, stored values"],
+               ["Security tests", "Password handling and private links", "Wrong passwords, locking, altered links, stored values"],
                ["Database tests", "SQLite and PostgreSQL give the same behavior", "The whole test suite run on both databases"],
                ["Parser tests", "Wording the rules were not built on", "New sentences, including a set scored only once"],
                ["Simulated testers", "Weeks of use, safety and learning", "24 scripted users on a throwaway database"],
@@ -584,7 +585,7 @@ CHAPTERS = [
     ]},
     {"heading": "5.1 Findings", "blocks": [
         P("The main product is a working web application, available on a PC and on a hosted site where sign-up and sign-in were "
-          "confirmed by hand. All 294 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
+          "confirmed by hand. All 306 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
         Fig("fig_5_0_tests.png", "Figure 5-1", "A run of the automated test suite"),
         H3("5.1.1 Experimental Results"),
         P("**Accuracy.** Table 5-1 shows how close planned days came to their targets for 30 random users over 7 days. Calories had a mean "
@@ -725,7 +726,7 @@ CHAPTERS = [
           "Egypt, 2020) treats health data as sensitive, and summaries of the law describe explicit consent as the general rule for "
           "processing it. Reviewing this during the project led to two additions: a required consent box when signing up, which also "
           "states that data may be kept outside Egypt, as the hosted version does, and a Delete my account option that removes all of a "
-          "person's data from the live database. The application also limits what it collects, stores PINs only as hashes, keeps data "
+          "person's data from the live database. The application also limits what it collects, stores no plain-text passwords, keeps data "
           "out of its code repository, and sends no data to outside AI services. This was not reviewed by a lawyer, and it should be "
           "before any public use beyond testing. The data is public, and the models are under the MIT and Apache 2.0 licenses."),
         P("**Fairness and transparency.** The energy equation has limits for individuals (Frankenfield et al., 2005), and the form asks only for "

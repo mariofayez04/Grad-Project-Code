@@ -39,7 +39,6 @@ ABBREVIATIONS = [
     ("NER", "Named Entity Recognition"),
     ("PBKDF2", "Password-Based Key Derivation Function 2"),
     ("PDF", "Portable Document Format"),
-    ("PIN", "Personal Identification Number"),
     ("SR Legacy", "Standard Reference Legacy (USDA food data release)"),
     ("TDEE", "Total Daily Energy Expenditure"),
     ("USDA", "United States Department of Agriculture"),

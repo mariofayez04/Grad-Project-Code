@@ -60,6 +60,14 @@ def test_settings_come_from_the_environment(monkeypatch):
     assert not auth.uses_supabase()
 
 
+def test_supabase_database_setting_wins_over_an_old_database_url(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://neon.example/db")    # still added by the old Neon integration
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://supabase.example/db")
+    assert db.database_url() == "postgresql://supabase.example/db"
+    monkeypatch.delenv("SUPABASE_DB_URL")
+    assert db.database_url() == "postgresql://neon.example/db"
+
+
 def test_sign_up_keeps_no_password_here(supabase):
     uid = db.create_user(person(), "Mona@Example.com", PASSWORD)
     assert supabase.users == {"mona@example.com": ("uuid-1", PASSWORD)}

@@ -345,7 +345,7 @@ def main():
     emb = FoodEmbeddings(foods)
     texts = food_texts(foods)
     sentences = sentence_report()
-    for setting in ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"):
+    for setting in ("DATABASE_URL", "SUPABASE_DB_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"):
         os.environ.pop(setting, None)                     # scripted testers never reach the live database or its sign-in
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["NUTRI_DB_PATH"] = str(Path(tmp) / "testers.db")   # never data/app.db

@@ -11,8 +11,8 @@ from src import db
 
 @pytest.fixture(autouse=True)
 def postgres_instead_of_sqlite(monkeypatch):
-    for setting in ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"):
-        monkeypatch.delenv(setting, raising=False)
+    for setting in ("SUPABASE_DB_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"):
+        monkeypatch.delenv(setting, raising=False)                  # the live Supabase project is never touched
     url = os.environ.get("TEST_DATABASE_URL")
     if url:
         monkeypatch.setenv("DATABASE_URL", url)

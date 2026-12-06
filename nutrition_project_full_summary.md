@@ -944,3 +944,20 @@ Why: the user asked to move the database and sign-in to Supabase and to replace 
 - Report: chapters 3 to 5 still describe the name + PIN sign-in (FR1, NFR4, 4.2 Security, the test table); they need updating.
 - `data/evaluation/simulated_testers.md` was made with the PIN version; the next `python -m src.testers` run reports email sign-in.
 - Tests: 294 -> 305 (`tests/test_auth.py` checks the Supabase side with a stand-in for its web service).
+
+### 17.18 Going live on Supabase, and the report (2026-12-06)
+
+Done through the Claude extension in the user's Chrome, with the user's OK for each change.
+
+**Why the live site was down:** Vercel showed "503 DEPLOYMENT_PAUSED", and pushes were "Deployment was blocked", because the free plan's **Images Storage** was at 17.19 GB of 10 GB. Every deploy stores a container image of about 1 GB, and two projects built every push.
+- Deleted the copy project `grad-project-code-aoi4` (8 images) and the 8 older images of `grad-project-code`, keeping `6973d59`, which the live site ran. About 16 GB freed. Rolling back to those old versions is no longer possible.
+- Keep this in mind: each push adds about 1 GB, so old images need deleting now and then (Project → Images).
+
+**Neon:** the Neon database was disconnected from `grad-project-code` (the database itself is kept). The Neon integration still re-adds its 19 variables, including `DATABASE_URL`, every few minutes. So the app now reads **`SUPABASE_DB_URL` first** and only falls back to `DATABASE_URL` (`db.database_url()`); Neon's leftovers are ignored.
+
+**Supabase settings:** Confirm email was already off (saved by the user). `SUPABASE_URL` added in Vercel (Production). The database password, `SUPABASE_DB_URL` and `SUPABASE_PUBLISHABLE_KEY` are entered by the user, because Claude does not type passwords or keys.
+
+**Report** (`report/content.py`, rebuilt, still 54 pages; chapter word count unchanged):
+- FR1 (email and password), NFR4 (no plain-text passwords), NFR5 (emails can't be discovered), Table 3-3 (Supabase instead of Neon), 4.2.1 (Supabase database and sign-in), Table 4-3 (`db.py, auth.py`; 21 modules), the Security paragraph (Supabase Auth online, PBKDF2 on a PC, lockout, row level security, delete), Table 4-4 (password tests), 5.1 (306 tests), 5.4 (no plain-text passwords). PIN removed from the abbreviations.
+- Figures 4-5 (sign-in with Email and Password) and 4-6 (profile with Email) retaken in light mode on the local app with a test account; Figure 5-1 redrawn from a new test run.
+- Tests: 305 -> 306, all passing on SQLite and on a throwaway PostgreSQL 17 container.
