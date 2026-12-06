@@ -2,5 +2,6 @@
 __pycache__/
 *.pyc
 data/app.db
+data/preview.db
 data/secret.key
 data/plan_demo.pdf

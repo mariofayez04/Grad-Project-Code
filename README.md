@@ -11,7 +11,7 @@ short_description: AI personalized weekly meal plans from USDA food data
 
 # NutriPlan AI: Personalized Nutrition Recommendation System
 
-Graduation project, Faculty of Computing. Supervisor: Dr Eid Emary.
+Graduation project, Faculty of Artificial Intelligence. Supervisor: Dr Eid Emary.
 
 A web app that turns a short profile and a free-text sentence like
 *"I hate mushrooms and I'm allergic to shrimp"* into a 7-day meal plan that hits the user's calorie and

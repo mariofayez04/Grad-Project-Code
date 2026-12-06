@@ -2,14 +2,14 @@
 
 Everything decided and discussed in this chat, in one place. Sections 1–6 are decisions and reasoning, 7–11 are the build reference, 12–15 are extras (other models, gotchas, report tips, scope control).
 
-> **Current status (2026-10-28):** all 8 phases and 10 extra features are built and tested locally (235 tests pass); evaluation regenerated (section 17.7). Section 16 is the checklist, section 17 the full progress log: what was built, the results, what changed from this plan, and what is left (online deploy + report).
+> **Current status (2026-11-02):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions and meal rules (294 tests pass on SQLite and PostgreSQL). The site is live on Vercel (grad-project-code.vercel.app) with a Neon Postgres database (17.10 to 17.12). The report is written (`report/`, 54 pages). Section 16 is the checklist, section 17 the full progress log. What is left: held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
 
 ---
 
 ## 1. Your project at a glance
 
 - **Title:** AI Personalized Nutrition Recommendation System
-- **Context:** graduation project, Faculty of Computing, proposal dated 26/3/2026, supervisor Dr Eid Emary
+- **Context:** graduation project, Faculty of Artificial Intelligence, proposal dated 26/3/2026, supervisor Dr Eid Emary
 - **Planned approach (from your proposal):** Python + scikit-learn; compute calories/macros from user inputs; content-based recommender (KNN) over a food nutrition dataset; filter by allergies/preferences; weekly meal plans; web app
 - **Planned deliverables:** trained recommendation model, processed nutrition dataset, web app, weekly diet plan generator, report, source code, demo
 - **Hard constraint:** everything must be free (no paid APIs, no paid hosting)
@@ -387,8 +387,8 @@ The project was built locally in VS Code / Python (not Colab), so the Gemini pro
 - [x] Extra: "Swap a food" feature, new dark theme (section 17.3)
 - [x] Extra: private users with name + PIN sign-in (section 17.7)
 - [x] Extras: all 10 features of the roadmap in section 17.7
-- [ ] Phase 8: put the site online on Hugging Face Spaces (needs `hf auth login` with your token first)
-- [ ] Phase 8: write the report
+- [x] Phase 8: put the site online (on Vercel with Neon Postgres instead of Hugging Face Spaces, sections 17.10 to 17.12)
+- [x] Phase 8: write the report (`report/`, sections 17.12 to 17.16)
 - [ ] Collect held-out sentences from 5-10 people + a one-week pilot (tools ready, see 17.7 #2)
 
 ---
