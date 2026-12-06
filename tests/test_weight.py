@@ -65,7 +65,7 @@ def person(weight=80.0):
 
 
 def test_log_weight(temp_db):
-    uid = db.create_user(person(80), "1234")
+    uid = db.create_user(person(80), "user@example.com", "password1")
     assert db.weight_history(uid)["weight_kg"].tolist() == [80]                   # the starting weight
     db.log_weight(uid, 81, days_ago(10))
     db.log_weight(uid, 78.5)                                                       # today, replaces the first entry
@@ -91,7 +91,7 @@ def test_old_profiles_get_a_first_entry(temp_db):
 
 
 def test_targets_follow_weight(temp_db):
-    uid = db.create_user(person(100), "1234")
+    uid = db.create_user(person(100), "user@example.com", "password1")
     before = calculate_targets(person(100))
     db.log_weight(uid, 90)
     user = db.get_user(uid)
@@ -107,8 +107,9 @@ def test_app_log_weight_and_rebuild(temp_db):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Walid")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("walid@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     next(n for n in at.number_input if n.label == "Weight (kg)").set_value(100.0)
     at.button[0].click().run()
     at.session_state["goto"] = "Progress"

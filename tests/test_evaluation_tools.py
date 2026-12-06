@@ -51,7 +51,7 @@ def temp_db(tmp_path, monkeypatch):
 def make_week(user_name="P"):
     from src.planner import generate_week_plan
     u = UserProfile(user_name, 30, "female", 62, 165, 2, "maintain")
-    uid = db.create_user(u, "1234")
+    uid = db.create_user(u, "user@example.com", "password1")
     plan, targets, prefs = generate_week_plan(u, seed=1)
     return uid, db.save_plan(uid, plan, targets, prefs)
 
@@ -91,8 +91,9 @@ def test_app_rate_this_week(temp_db):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Rania")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("rania@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     at.button[0].click().run()
     at.session_state["goto"] = "Progress"
     at.run()
@@ -115,6 +116,6 @@ def test_simulated_tester_runs_on_a_throwaway_database(tmp_path, monkeypatch):
     foods = pd.read_csv(FOODS_CLEAN)
     rows = run_tester(1, TESTERS[0], foods, FoodEmbeddings(foods), food_texts(foods), True, weeks=2)
     assert [r["week"] for r in rows] == [1, 2]
-    assert all(r["signed_in"] and r["wrong_pin_refused"] for r in rows)
+    assert all(r["signed_in"] and r["wrong_password_refused"] for r in rows)
     assert all(r["allergy_found"] and r["allergen_items"] == 0 for r in rows)  # this tester states a shrimp allergy
     assert len(db.list_plans(db.list_users()[0]["id"])) == 2

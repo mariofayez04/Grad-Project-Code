@@ -116,7 +116,7 @@ def temp_db(tmp_path, monkeypatch):
 
 
 def test_profile_and_pdf_keep_modes(temp_db, foods):
-    uid = db.create_user(person("diabetes|low_sodium"), "1234")
+    uid = db.create_user(person("diabetes|low_sodium"), "user@example.com", "password1")
     assert db.get_user(uid)["health_modes"] == "diabetes|low_sodium"
     plan, targets, prefs = generate_week_plan(person("diabetes|low_sodium"), foods=foods, seed=1)
     pid = db.save_plan(uid, plan, targets, prefs)
@@ -136,8 +136,9 @@ def test_app_diet_mode(temp_db):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Dina")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("dina@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     next(c for c in at.checkbox if "Low-salt" in c.label).check()
     at.button[0].click().run()
     assert not at.exception

@@ -2,7 +2,7 @@
 
 Everything decided and discussed in this chat, in one place. Sections 1–6 are decisions and reasoning, 7–11 are the build reference, 12–15 are extras (other models, gotchas, report tips, scope control).
 
-> **Current status (2026-11-02):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions and meal rules (294 tests pass on SQLite and PostgreSQL). The site is live on Vercel (grad-project-code.vercel.app) with a Neon Postgres database (17.10 to 17.12). The report is written (`report/`, 54 pages). Section 16 is the checklist, section 17 the full progress log. What is left: held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
+> **Current status (2026-12-06):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions and meal rules. Sign-in is now email + password through Supabase Auth, and the database moves from Neon to Supabase (17.17; 305 tests pass). The site is live on Vercel (grad-project-code.vercel.app). The report is written (`report/`, 54 pages). Section 16 is the checklist, section 17 the full progress log. What is left: held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
 
 ---
 
@@ -10,6 +10,7 @@ Everything decided and discussed in this chat, in one place. Sections 1–6 are 
 
 - **Title:** AI Personalized Nutrition Recommendation System
 - **Context:** graduation project, Faculty of Artificial Intelligence, proposal dated 26/3/2026, supervisor Dr Eid Emary
+- **Repository:** https://github.com/mariofayez04/Grad-Project-Code (branch `main`); live site https://grad-project-code.vercel.app
 - **Planned approach (from your proposal):** Python + scikit-learn; compute calories/macros from user inputs; content-based recommender (KNN) over a food nutrition dataset; filter by allergies/preferences; weekly meal plans; web app
 - **Planned deliverables:** trained recommendation model, processed nutrition dataset, web app, weekly diet plan generator, report, source code, demo
 - **Hard constraint:** everything must be free (no paid APIs, no paid hosting)
@@ -918,3 +919,28 @@ Why: after 17.15 the amounts were sensible but the foods were not always. Plans 
 - **Rating sheet:** `meal_rating_sheet.xlsx` was regenerated with the new meals. It is ready to send, and no qualified person has rated anything yet.
 - **Report:** all numbers, the screenshots, Fig. 4-3 and Table 5-3 updated; a meal quality finding added. Chapters kept under 10,000 words by trimming repeated text. The 5.5 summary now says "most nutrient targets", since calcium is not met.
 - Tests: 284 -> 294, on SQLite and PostgreSQL.
+
+### 17.17 Supabase: database and email sign-in (2026-12-06)
+
+Why: the user asked to move the database and sign-in to Supabase and to replace Neon completely. The repository is https://github.com/mariofayez04/Grad-Project-Code; the app itself stays on Vercel, because Supabase hosts databases, sign-in and storage but can't run a Python (Streamlit) server.
+
+**Supabase project:** `nutriplan` (ref `jsytjujzsmbhuhfvavum`), Frankfurt (`eu-central-1`, next to Vercel's `fra1`), free plan, made through the Supabase connector. It starts empty: accounts on the old Neon database are not copied (the user's choice). The account also has an older, empty project "mariofayez04's Project" in Ireland, not used by the app.
+
+**Sign-in: email + password instead of name + PIN** (`src/auth.py`, `src/db.py`, `app.py`)
+- With `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` set (the live site), Supabase Auth checks the password through its web service (`/auth/v1/signup`, `/auth/v1/token`). The app stores only the Supabase user id (`users.auth_id`), never the password.
+- Without them (your PC, the tests, the simulated testers), the same form stores a salted PBKDF2-SHA256 hash (`users.password_hash`), so everything works offline and the tests never make real accounts.
+- Passwords need 8+ characters. An unknown email and a wrong password give the same message; 5 wrong passwords lock the account for 5 minutes, also on Supabase (a locked account doesn't even ask Supabase).
+- The name is now only for display, so two people may share a name (databases made before this still keep names unique; the app then asks for a surname).
+- Profiles from before (Marco, Mario, Ramez Alex in `data/app.db`) sign in once with their name and PIN, then must add an email and a password before anything else opens. Their plans and history stay.
+- Delete my account asks for the password and removes the Supabase Auth account in the same transaction as the profile.
+- If Supabase made the account but the profile wasn't saved, signing up again with the same email and password finishes it.
+
+**Database security:** Supabase also serves every table through its public web API (the Data API) to anyone with the public key. `init_db` turns on row level security for all 7 tables with no rules and removes the `anon` / `authenticated` grants; the app's own connection owns the tables, so it still reads and writes everything. Checked on the live project: reading `users`, `plans` or `weights` through the API with the public key returns "permission denied"; the security advisor only notes "RLS enabled, no policy", which is intended.
+
+**Checked against the real Supabase project without making an account:** the sign-in service answers a wrong password with "invalid credentials" and a 3-character password with "weak password", and its settings show sign-ups allowed. They also show **Confirm email is still on**: it must be switched off (free Supabase only emails the project's own team).
+
+**Steps left for the user** (README, "Host on Vercel with Supabase"): switch off Confirm email; reset the database password and copy the Transaction pooler connection string (port 6543; the direct connection needs IPv6, which Vercel lacks); in Vercel remove the Neon integration and set `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`; redeploy; sign up once on the live site to check. Then the Neon database can be deleted. A free Supabase project pauses after 7 days without activity (Restore in the dashboard).
+
+- Report: chapters 3 to 5 still describe the name + PIN sign-in (FR1, NFR4, 4.2 Security, the test table); they need updating.
+- `data/evaluation/simulated_testers.md` was made with the PIN version; the next `python -m src.testers` run reports email sign-in.
+- Tests: 294 -> 305 (`tests/test_auth.py` checks the Supabase side with a stand-in for its web service).

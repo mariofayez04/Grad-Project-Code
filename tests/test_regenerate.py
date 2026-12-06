@@ -78,7 +78,7 @@ def temp_db(tmp_path, monkeypatch):
 def test_replace_meal_and_choices(temp_db, setup):
     _, plan, items, _ = setup
     targets = calculate_targets(USER)
-    uid = db.create_user(USER, "1234")
+    uid = db.create_user(USER, "user@example.com", "password1")
     pid = db.save_plan(uid, plan, targets, parse_preferences(USER.preferences_text))
     db.set_meal_eaten(pid, 0, "lunch", True)
     old = db.plan_items(pid).query("day_index == 0 and slot == 'lunch'")
@@ -143,8 +143,9 @@ def test_app_new_meal_compare_and_keep(temp_db):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Rana")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("rana@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     at.button[0].click().run()
     uid = db.list_users()[0]["id"]
     pid = db.latest_plan(uid)["id"]

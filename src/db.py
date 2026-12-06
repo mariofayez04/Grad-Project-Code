@@ -4,7 +4,8 @@ SQLite on your own computer (data/app.db). With the DATABASE_URL setting: Postgr
 kept, such as Vercel. The queries below are written for both.
 
 Tables
-  users       one row per person (profile + free-text preferences + hashed PIN for signing in)
+  users       one row per person (profile + free-text preferences + sign-in email; the password lives in Supabase Auth
+              on the live site, or as a salted hash here on your own PC - see src/auth.py)
   plans       one row per generated week (targets, parsed preferences, taste vector for Phase 7)
   plan_items  one row per food in a plan; `eaten` is set per meal (all items of a meal share it)
   swaps       every "Swap a food" the user made (the replaced food is a dislike signal for Phase 7)
@@ -28,12 +29,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src import auth
+from src.auth import AuthError
 from src.config import DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,          -- shown in the app; two people may share a name (unique in databases made before email)
+    email TEXT,                  -- sign-in email, lower case; NULL = profile from before email sign-in (name + PIN)
+    auth_id TEXT,                -- Supabase Auth user id (live site)
+    password_hash TEXT,          -- without Supabase: salted PBKDF2-SHA256 hash of the password
+    password_salt TEXT,
     age INTEGER NOT NULL,
     sex TEXT NOT NULL,
     weight_kg REAL NOT NULL,
@@ -44,7 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
     meals_per_day INTEGER NOT NULL DEFAULT 4,
     health_modes TEXT NOT NULL DEFAULT '',
     egyptian_dishes TEXT NOT NULL DEFAULT 'sometimes',
-    pin_hash TEXT,
+    pin_hash TEXT,               -- older profiles only: their PIN, until they add an email and a password
     pin_salt TEXT,
     failed_logins INTEGER NOT NULL DEFAULT 0,
     locked_until TEXT,
@@ -126,11 +133,16 @@ PROFILE_FIELDS = ["name", "age", "sex", "weight_kg", "height_cm", "activity_leve
 MIGRATIONS = {"users": {"meals_per_day": "INTEGER NOT NULL DEFAULT 4", "health_modes": "TEXT NOT NULL DEFAULT ''",
                         "egyptian_dishes": "TEXT NOT NULL DEFAULT 'sometimes'", "pin_hash": "TEXT", "pin_salt": "TEXT", "failed_logins": "INTEGER NOT NULL DEFAULT 0",
                         "locked_until": "TEXT", "consented_at": "TEXT",
-                        "allergies": "TEXT"}}
+                        "allergies": "TEXT", "email": "TEXT", "auth_id": "TEXT", "password_hash": "TEXT",
+                        "password_salt": "TEXT"}}
+TABLES = ["users", "plans", "plan_items", "swaps", "choices", "weights", "surveys"]
+# Made after the columns exist (an older database gets them from MIGRATIONS first). Emails are stored in lower case.
+INDEXES = ["CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)",
+           "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth ON users (auth_id)"]
 
-PIN_RE = re.compile(r"^\d{4,8}$")
-PIN_ITERATIONS = 200_000   # PBKDF2 rounds: slow to brute-force a stolen database
-MAX_FAILED_LOGINS = 5      # wrong PINs in a row before the profile is locked
+PIN_RE = re.compile(r"^\d{4,8}$")    # older profiles signed in with a 4 to 8 digit PIN
+HASH_ITERATIONS = 200_000  # PBKDF2 rounds: slow to brute-force a stolen database
+MAX_FAILED_LOGINS = 5      # wrong passwords in a row before the account is locked
 LOCK_MINUTES = 5
 
 
@@ -145,11 +157,20 @@ def database_url():
 
 
 def _postgres_schema():
-    """SCHEMA in Postgres types. Names stay unique ignoring case, as COLLATE NOCASE does in SQLite."""
-    schema = (SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
-              .replace(" COLLATE NOCASE", "").replace(" INTEGER", " BIGINT")
-              .replace(" REAL", " DOUBLE PRECISION").replace(" BLOB", " BYTEA"))
-    return schema + "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name ON users (lower(name));"
+    """SCHEMA in Postgres types."""
+    return (SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+            .replace(" COLLATE NOCASE", "").replace(" INTEGER", " BIGINT")
+            .replace(" REAL", " DOUBLE PRECISION").replace(" BLOB", " BYTEA"))
+
+
+# Supabase also serves every table of the public schema through its web API (the Data API) to anyone holding the
+# public key. Row level security with no rules closes that door; the app's own connection owns the tables, so it
+# still reads and writes everything. The grants are taken away as well, for databases that have those roles.
+LOCK_TABLES_SQL = [f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY" for t in TABLES] + [
+    "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') "
+    "AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN "
+    "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated; "
+    "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated; END IF; END $$"]
 
 
 @lru_cache(maxsize=1)
@@ -211,6 +232,10 @@ def init_db():
             for table, cols in MIGRATIONS.items():  # a hosted database made by an earlier version keeps its data
                 for col, decl in cols.items():
                     con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {decl}")
+            con.execute("DROP INDEX IF EXISTS idx_users_name")  # names were unique before email sign-in
+            con.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_name_key")
+            for sql in LOCK_TABLES_SQL:
+                con.execute(sql)
         else:
             con.executescript(SCHEMA)
             for table, cols in MIGRATIONS.items():
@@ -218,6 +243,8 @@ def init_db():
                 for col, decl in cols.items():
                     if col not in have:
                         con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        for sql in INDEXES:
+            con.execute(sql)
         # Profiles from before weight tracking: their profile weight becomes the first entry.
         con.execute("INSERT INTO weights (user_id, day, weight_kg, created_at) SELECT id, substr(created_at, 1, 10), "
                     "weight_kg, created_at FROM users WHERE id NOT IN (SELECT user_id FROM weights)")
@@ -228,32 +255,69 @@ def _now():
 
 
 # --- users ---------------------------------------------------------------------------------------------
+def _insert_user(con, profile, **account):
+    data = {f: getattr(profile, f) for f in PROFILE_FIELDS} | account
+    cur = con.execute(f"INSERT INTO users ({', '.join(data)}, created_at, updated_at) "
+                      f"VALUES ({', '.join('?' * len(data))}, ?, ?) RETURNING id", (*data.values(), _now(), _now()))
+    return cur.fetchone()["id"]
+
+
 def save_user(profile):
-    """Insert or update a user by name, without a PIN. Returns the user id.
-    For scripts and tests only: the app uses create_user / update_user, so nobody can overwrite another
-    person's profile by typing their name."""
+    """Insert or update a user by name, with no way to sign in. Returns the user id.
+    For scripts and tests only: the app uses create_user / update_user."""
     data = {f: getattr(profile, f) for f in PROFILE_FIELDS}
     with connect() as con:
-        row = con.execute("SELECT id FROM users WHERE lower(name) = lower(?)", (data["name"],)).fetchone()
+        row = con.execute("SELECT id FROM users WHERE lower(name) = lower(?) ORDER BY id", (data["name"],)).fetchone()
         if row:
             sets = ", ".join(f"{f} = ?" for f in PROFILE_FIELDS)
             con.execute(f"UPDATE users SET {sets}, updated_at = ? WHERE id = ?", (*data.values(), _now(), row["id"]))
             return row["id"]
-        cols = ", ".join(PROFILE_FIELDS)
-        cur = con.execute(f"INSERT INTO users ({cols}, created_at, updated_at) VALUES ({', '.join('?' * len(data))}, ?, ?) "
-                          "RETURNING id", (*data.values(), _now(), _now()))
-        return cur.fetchone()["id"]
+        return _insert_user(con, profile)
 
 
-def create_user(profile, pin):
-    """New user with a PIN. Raises ValueError if the PIN is invalid or the name is already taken.
-    The sign-up form only gets here once the person has ticked the consent box, so consent is recorded now."""
-    validate_pin(pin)
+def _password_fields(password):
+    """Columns that store a password: the Supabase user id is set elsewhere; on this PC a salted hash."""
+    salt = secrets.token_hex(16)
+    return {"password_hash": _hash_secret(password, salt), "password_salt": salt}
+
+
+def _email_taken(email, except_id=None):
     with connect() as con:
-        if con.execute("SELECT 1 FROM users WHERE lower(name) = lower(?)", (profile.name,)).fetchone():
-            raise ValueError(f"The name '{profile.name}' is already taken. Sign in, or choose another name.")
-    user_id = save_user(profile)
-    set_pin(user_id, pin)
+        row = con.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    return row is not None and row["id"] != except_id
+
+
+def _unique_violation(error):
+    text = str(error).lower()
+    if "unique" not in text and "duplicate" not in text:
+        return None
+    if "email" in text or "auth" in text:
+        return AuthError("An account with this email already exists. Sign in instead.")
+    return AuthError("This name is already used by a profile on this computer. Please add your surname.")
+
+
+def create_user(profile, email, password):
+    """New user who signs in with this email and password (Supabase Auth on the live site, see src/auth.py).
+    Raises AuthError (a ValueError) when the email or password won't do or the email is taken.
+    The sign-up form only gets here once the person has ticked the consent box, so consent is recorded now."""
+    email = auth.normalize_email(email)
+    auth.validate_email(email)
+    auth.validate_password(password)
+    if _email_taken(email):
+        raise AuthError("An account with this email already exists. Sign in instead.")
+    account = {"email": email}
+    if auth.uses_supabase():
+        account["auth_id"] = auth.sign_up(email, password)  # if saving below fails, the same sign-up finds it again
+    else:
+        account |= _password_fields(password)
+    try:
+        with connect() as con:
+            user_id = _insert_user(con, profile, **account)
+    except Exception as e:  # two sign-ups at once, or a name kept unique by a database from before email sign-in
+        problem = _unique_violation(e)
+        if problem:
+            raise problem from e
+        raise
     log_weight(user_id, profile.weight_kg)
     record_consent(user_id)
     return user_id
@@ -272,9 +336,14 @@ def set_allergies(user_id, allergies):
 
 
 def delete_user(user_id):
-    """Remove a person and everything of theirs: plans, foods, swaps, choices, weights and ratings (ON DELETE CASCADE)."""
+    """Remove a person and everything of theirs: plans, foods, swaps, choices, weights and ratings (ON DELETE CASCADE),
+    and on the live site their Supabase Auth account too, in the same transaction."""
     with connect() as con:
+        row = con.execute("SELECT auth_id FROM users WHERE id = ?", (user_id,)).fetchone()
         con.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        if row and row["auth_id"] and database_url():
+            if con.execute("SELECT to_regclass('auth.users') IS NOT NULL AS found").fetchone()["found"]:
+                con.execute("DELETE FROM auth.users WHERE id = ?::uuid", (row["auth_id"],))
 
 
 def update_user(user_id, profile):
@@ -285,49 +354,81 @@ def update_user(user_id, profile):
                     (*[getattr(profile, f) for f in fields], _now(), user_id))
 
 
-# --- PIN sign-in -------------------------------------------------------------------------------------------
-def validate_pin(pin):
-    if not PIN_RE.match(pin or ""):
-        raise ValueError("The PIN must be 4 to 8 digits.")
+# --- signing in -------------------------------------------------------------------------------------------
+def _hash_secret(secret, salt_hex):
+    """PBKDF2-SHA256 of a password (or an older profile's PIN)."""
+    return hashlib.pbkdf2_hmac("sha256", secret.encode(), bytes.fromhex(salt_hex), HASH_ITERATIONS).hex()
 
 
-def _hash_pin(pin, salt_hex):
-    return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt_hex), PIN_ITERATIONS).hex()
+def _matches(secret, row, prefix):
+    stored, salt = row[f"{prefix}_hash"], row[f"{prefix}_salt"]
+    return bool(stored and salt and hmac.compare_digest(_hash_secret(secret or "", salt), stored))
 
 
-def set_pin(user_id, pin):
-    validate_pin(pin)
-    salt = secrets.token_hex(16)
+def verify_login(email, password):
+    """Check a sign-in. Returns (status, user_id), status one of:
+      "ok"           right email and password
+      "wrong"        unknown email or wrong password (not told apart)
+      "locked"       too many wrong passwords in a row; try again in LOCK_MINUTES
+      "needs_email"  a profile from before email sign-in, found by its name and PIN: it must add an email and a password
+      "no_profile"   (live site) Supabase knows this email and password, but no profile was saved for it
+    May raise AuthError when Supabase Auth can't be reached."""
+    ident = (email or "").strip()
     with connect() as con:
-        con.execute("UPDATE users SET pin_hash = ?, pin_salt = ?, failed_logins = 0, locked_until = NULL WHERE id = ?",
-                    (_hash_pin(pin, salt), salt, user_id))
-
-
-def verify_pin(name, pin):
-    """Check a sign-in. Returns (status, user_id): status is "ok", "no_pin" (profile made before PINs existed,
-    the user must create one), "wrong" (unknown name or wrong PIN - not told apart) or "locked"."""
+        if "@" in ident:
+            row = con.execute("SELECT * FROM users WHERE email = ?", (auth.normalize_email(ident),)).fetchone()
+        else:  # older profiles on this computer sign in once with their name and PIN
+            row = con.execute("SELECT * FROM users WHERE lower(name) = lower(?) AND email IS NULL ORDER BY id",
+                              (ident,)).fetchone()
+    if row is None:
+        if "@" in ident and auth.uses_supabase() and auth.sign_in(ident, password):
+            return "no_profile", None
+        return "wrong", None
+    if row["locked_until"] and datetime.fromisoformat(row["locked_until"]) > datetime.now():
+        return "locked", None
+    if row["email"] is None:
+        ok = row["pin_hash"] is None or (PIN_RE.match(password or "") and _matches(password, row, "pin"))
+    elif row["auth_id"]:
+        ok = auth.uses_supabase() and auth.sign_in(row["email"], password) == row["auth_id"]
+    else:
+        ok = _matches(password, row, "password")
+    failed = 0 if ok else row["failed_logins"] + 1
+    locked = (datetime.now() + timedelta(minutes=LOCK_MINUTES)).isoformat(timespec="seconds") if failed >= MAX_FAILED_LOGINS else None
     with connect() as con:
-        row = con.execute("SELECT * FROM users WHERE lower(name) = lower(?)", ((name or "").strip(),)).fetchone()
-        if row is None:
-            return "wrong", None
-        if row["locked_until"] and datetime.fromisoformat(row["locked_until"]) > datetime.now():
-            return "locked", None
-        if row["pin_hash"] is None:
-            return "no_pin", row["id"]
-        if PIN_RE.match(pin or "") and hmac.compare_digest(_hash_pin(pin, row["pin_salt"]), row["pin_hash"]):
-            con.execute("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (row["id"],))
-            return "ok", row["id"]
-        failed = row["failed_logins"] + 1
-        locked = (datetime.now() + timedelta(minutes=LOCK_MINUTES)).isoformat(timespec="seconds") if failed >= MAX_FAILED_LOGINS else None
-        con.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?",
-                    (0 if locked else failed, locked, row["id"]))
-        return ("locked" if locked else "wrong"), None
+        con.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?", (0 if locked else failed, locked, row["id"]))
+    if ok:
+        return ("needs_email" if row["email"] is None else "ok"), row["id"]
+    return ("locked" if locked else "wrong"), None
 
 
-def has_pin(user_id):
+def set_credentials(user_id, email, password):
+    """A profile from before email sign-in gets an email and a password; its PIN is removed."""
+    email = auth.normalize_email(email)
+    auth.validate_email(email)
+    auth.validate_password(password)
+    if _email_taken(email, except_id=user_id):
+        raise AuthError("An account with this email already exists. Sign in instead.")
+    fields = {"email": email, "auth_id": None, "password_hash": None, "password_salt": None}
+    if auth.uses_supabase():
+        fields["auth_id"] = auth.sign_up(email, password)
+    else:
+        fields |= _password_fields(password)
+    sets = ", ".join(f"{f} = ?" for f in fields)
+    try:
+        with connect() as con:
+            con.execute(f"UPDATE users SET {sets}, pin_hash = NULL, pin_salt = NULL, failed_logins = 0, locked_until = NULL, "
+                        "updated_at = ? WHERE id = ?", (*fields.values(), _now(), user_id))
+    except Exception as e:
+        problem = _unique_violation(e)
+        if problem:
+            raise problem from e
+        raise
+
+
+def has_legacy_profiles():
+    """Are there profiles from before email sign-in (name + PIN)? The sign-in form then says how to use them."""
     with connect() as con:
-        row = con.execute("SELECT pin_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-        return bool(row and row["pin_hash"])
+        return con.execute("SELECT 1 FROM users WHERE email IS NULL LIMIT 1").fetchone() is not None
 
 
 def _secret():
@@ -343,13 +444,15 @@ def _secret():
 
 
 def session_token(user_id):
-    """Signature put in the page URL so a reload keeps you signed in. It depends on the PIN hash, so
-    changing the PIN ends old links, and nobody can open a profile by just typing ?user=ID."""
+    """Signature put in the page URL so a reload keeps you signed in, so nobody can open a profile by just typing
+    ?user=ID. It depends on the account's sign-in details (password hash, Supabase user id or an older profile's PIN),
+    so new sign-in details end old links. None for a profile nobody can sign in to."""
     with connect() as con:
-        row = con.execute("SELECT pin_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-    if not row or not row["pin_hash"]:
+        row = con.execute("SELECT email, auth_id, password_hash, pin_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+    stamp = row and (row["password_hash"] or row["auth_id"] or row["pin_hash"])
+    if not stamp:
         return None
-    return hmac.new(_secret(), f"{user_id}:{row['pin_hash']}".encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.new(_secret(), f"{user_id}:{row['email']}:{stamp}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def check_token(user_id, token):
@@ -363,12 +466,13 @@ def list_users():
 
 
 def get_user(user_id):
-    """Profile of a user (PIN fields left out)."""
+    """Profile of a user (sign-in secrets left out)."""
     with connect() as con:
         row = con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     if not row:
         return None
-    return {k: row[k] for k in row.keys() if k not in ("pin_hash", "pin_salt", "failed_logins", "locked_until")}
+    hidden = ("password_hash", "password_salt", "pin_hash", "pin_salt", "failed_logins", "locked_until", "auth_id")
+    return {k: row[k] for k in row.keys() if k not in hidden}
 
 
 # --- plans ---------------------------------------------------------------------------------------------

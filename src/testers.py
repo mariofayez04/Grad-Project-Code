@@ -1,7 +1,7 @@
 """Simulated testers: scripted users who go through the same steps as a person using the app.
 
 These are NOT real people. Each tester has a profile, typed preferences, foods they dislike but never typed, and a
-habit of eating or skipping meals (all invented here). They sign up with a PIN, get a plan, swap foods, ask for a new
+habit of eating or skipping meals (all invented here). They sign up with an email and password, get a plan, swap foods, ask for a new
 meal, tick meals, log their weight and finish the week, for 4 weeks. The database writes, planner and feedback
 functions are the app's own, on a throwaway database; the Streamlit screens are not involved. Every tester runs twice,
 with the weekly learning on and off, so the two can be compared.
@@ -162,11 +162,12 @@ def run_tester(i, spec, foods, emb, texts, learning, weeks=WEEKS):
     adherence = rng.uniform(0.85, 0.98)
     rx = re.compile(DISLIKES[dislike], re.I)
     name = f"Tester {i:02d} {'learning' if learning else 'no learning'}"
-    pin = f"{rng.integers(1000, 9999)}"                      # throwaway value, only in the temporary database
+    email = f"tester{i:02d}.{'on' if learning else 'off'}@example.com"
+    password = f"pw-{rng.integers(10**7, 10**8)}"           # throwaway values, only in the temporary database
     profile = UserProfile(name, age, sex, kg, cm, activity, goal, text, meals, modes, dishes)
-    uid = db.create_user(profile, pin)
-    signed_in = db.verify_pin(name.lower(), pin) == ("ok", uid) and db.check_token(uid, db.session_token(uid))
-    wrong_refused = db.verify_pin(name, "00000")[0] == "wrong"
+    uid = db.create_user(profile, email, password)
+    signed_in = db.verify_login(email.upper(), password) == ("ok", uid) and db.check_token(uid, db.session_token(uid))
+    wrong_refused = db.verify_login(email, "wrong-password")[0] == "wrong"
     start = date.today() - timedelta(days=7 * weeks)
     db.log_weight(uid, kg, start)
     db.delete_weight(uid, date.today())
@@ -193,7 +194,7 @@ def run_tester(i, spec, foods, emb, texts, learning, weeks=WEEKS):
                      "disliked_served": served_disliked, "items": len(items), "allergen_items": allergen, "diet_items": diet_broken,
                      **{f"{m}_err": e for m, e in errors.items()}, "days_within_10": within, "plan_seconds": seconds,
                      "swaps": swaps, "new_meals": new_meals, "kept_new": kept, "target_kcal": targets.calories,
-                     "signed_in": signed_in, "wrong_pin_refused": wrong_refused})
+                     "signed_in": signed_in, "wrong_password_refused": wrong_refused})
         # Finish the week. The weight moves as the plan predicts, plus noise, only so that the targets get updated.
         weight = round(weight + (targets.calories - targets.tdee) * 7 / 7700 + rng.normal(0, 0.2), 1)
         db.log_weight(uid, weight, start + timedelta(days=7 * week))
@@ -272,7 +273,7 @@ Messy-wording testers ({len(messy)}): allergy understood by {int(messy['found'].
 
 ## 4. Use of the features (both modes)
 - Swaps: {int(df['swaps'].sum())}. New meal requests: {int(df['new_meals'].sum())}, new version kept: {int(df['kept_new'].sum())}.
-- Sign-in with the right PIN worked for {pc(per_account['signed_in'].first().mean())} of accounts; a wrong PIN was refused for {pc(per_account['wrong_pin_refused'].first().mean())}.
+- Sign-in with the right email and password worked for {pc(per_account['signed_in'].first().mean())} of accounts; a wrong password was refused for {pc(per_account['wrong_password_refused'].first().mean())}.
 - Testers that crashed: {len(errors)}{''.join(chr(10) + '  - ' + e for e in errors)}
 
 ## 5. Parser on new wording (written by an AI assistant, not by volunteers)
@@ -344,7 +345,8 @@ def main():
     emb = FoodEmbeddings(foods)
     texts = food_texts(foods)
     sentences = sentence_report()
-    os.environ.pop("DATABASE_URL", None)
+    for setting in ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY"):
+        os.environ.pop(setting, None)                     # scripted testers never reach the live database or its sign-in
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["NUTRI_DB_PATH"] = str(Path(tmp) / "testers.db")   # never data/app.db
         db.init_db()

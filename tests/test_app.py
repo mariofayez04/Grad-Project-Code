@@ -20,14 +20,32 @@ def temp_db(tmp_path, monkeypatch):
     return tmp_path / "test.db"
 
 
-def sign_up(at, name, pin="1234"):
-    """Fill the 'New user' form of the app (name, PIN, repeat PIN) without submitting it."""
+PASSWORD = "green-plate-7"
+
+
+def sign_up(at, name, password=PASSWORD):
+    """Fill the 'New user' form of the app (name, email, password, repeat) without submitting it."""
     at.radio[0].set_value("New user").run()
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input(name)
-    at.text_input[1].input(pin)
-    at.text_input[2].input(pin)
+    at.text_input[1].input(f"{name.lower()}@example.com")
+    at.text_input[2].input(password)
+    at.text_input[3].input(password)
+
+
+def new_user(profile, email=None, password=PASSWORD):
+    return db.create_user(profile, email or f"{profile.name.lower()}@example.com", password)
+
+
+def legacy_user(profile, pin="4821"):
+    """A profile from before email sign-in: name + PIN only."""
+    uid = db.save_user(profile)
+    salt = "ab" * 16
+    with db.connect() as con:
+        con.execute("UPDATE users SET pin_hash = ?, pin_salt = ?, consented_at = 'x', allergies = '' WHERE id = ?",
+                    (db._hash_secret(pin, salt), salt, uid))
+    return uid
 
 
 @pytest.fixture(scope="module")
@@ -125,48 +143,68 @@ def test_replace_item_records_swap(temp_db, week):
     assert len(db.user_swaps(uid)) == 1
 
 
-# --- private users (PIN sign-in) ------------------------------------------------------------------------
-def test_create_user_pin_and_taken_name(temp_db, week):
+# --- private accounts (email + password) ------------------------------------------------------------------
+def test_create_user_and_sign_in(temp_db, week):
     user = week[0]
-    uid = db.create_user(user, "4821")
-    assert db.verify_pin(user.name, "4821") == ("ok", uid)
-    assert db.verify_pin(user.name.upper(), "4821") == ("ok", uid)  # names are not case-sensitive
-    assert db.verify_pin(user.name, "0000") == ("wrong", None)
-    assert db.verify_pin("Nobody", "4821") == ("wrong", None)     # unknown name looks the same as a wrong PIN
-    with pytest.raises(ValueError, match="already taken"):
-        db.create_user(user, "1111")                               # can't overwrite someone else's profile
-    for bad in ("12", "abcd", "123456789", ""):
+    uid = new_user(user, "Sara@Example.com")
+    assert db.get_user(uid)["email"] == "sara@example.com"          # stored in lower case
+    assert db.verify_login("sara@example.com", PASSWORD) == ("ok", uid)
+    assert db.verify_login(" SARA@example.COM ", PASSWORD) == ("ok", uid)  # emails are not case-sensitive
+    assert db.verify_login("sara@example.com", "wrong-password") == ("wrong", None)
+    assert db.verify_login("nobody@example.com", PASSWORD) == ("wrong", None)  # unknown email looks like a wrong password
+    assert db.verify_login("Sara", PASSWORD) == ("wrong", None)     # the name alone opens nothing
+    with pytest.raises(ValueError, match="already exists"):
+        new_user(user, "sara@example.com")                         # can't take someone else's account
+    for email, password in (("not-an-email", PASSWORD), ("a@b.co", "short")):
         with pytest.raises(ValueError):
-            db.set_pin(uid, bad)
-    assert "pin_hash" not in db.get_user(uid)
+            db.create_user(user, email, password)
+    hidden = db.get_user(uid)
+    assert not {"password_hash", "password_salt", "pin_hash", "auth_id"} & set(hidden)
 
 
-def test_lockout_after_wrong_pins(temp_db, week):
+def test_two_people_may_share_a_name(temp_db):
+    a = new_user(UserProfile("Sara", 30, "female", 60, 165, 2, "maintain", ""), "sara1@example.com")
+    b = new_user(UserProfile("sara", 31, "female", 61, 166, 2, "maintain", ""), "sara2@example.com")
+    assert a != b and db.verify_login("sara2@example.com", PASSWORD) == ("ok", b)
+
+
+def test_lockout_after_wrong_passwords(temp_db, week):
     user = week[0]
-    db.create_user(user, "4821")
-    statuses = [db.verify_pin(user.name, "0000")[0] for _ in range(db.MAX_FAILED_LOGINS)]
+    new_user(user)
+    statuses = [db.verify_login("sara@example.com", "wrong-password")[0] for _ in range(db.MAX_FAILED_LOGINS)]
     assert statuses == ["wrong"] * (db.MAX_FAILED_LOGINS - 1) + ["locked"]
-    assert db.verify_pin(user.name, "4821") == ("locked", None)    # even the right PIN waits for the lock
+    assert db.verify_login("sara@example.com", PASSWORD) == ("locked", None)  # even the right password waits
 
 
-def test_old_profile_without_pin(temp_db, week):
-    uid = db.save_user(week[0])                                    # made before PINs existed
-    assert db.verify_pin(week[0].name, "") == ("no_pin", uid)
+def test_old_profile_signs_in_with_name_and_pin_then_adds_an_email(temp_db, week):
+    uid = legacy_user(week[0], "4821")
+    assert db.verify_login(week[0].name, "0000") == ("wrong", None)
+    assert db.verify_login(week[0].name.upper(), "4821") == ("needs_email", uid)
+    token = db.session_token(uid)
+    assert token and db.check_token(uid, token)
+    db.set_credentials(uid, "sara@example.com", PASSWORD)
+    assert db.verify_login("sara@example.com", PASSWORD) == ("ok", uid)
+    assert db.verify_login(week[0].name, "4821") == ("wrong", None)  # the PIN is gone
+    assert not db.check_token(uid, token)                           # new sign-in details end old links
+
+
+def test_profile_from_before_pins(temp_db, week):
+    uid = db.save_user(week[0])                                     # made before PINs existed
     assert db.session_token(uid) is None and not db.check_token(uid, "x")
-    db.set_pin(uid, "2468")
-    assert db.verify_pin(week[0].name, "2468") == ("ok", uid)
+    assert db.verify_login(week[0].name, "") == ("needs_email", uid)
 
 
 def test_session_token(temp_db, week):
-    uid = db.create_user(week[0], "4821")
+    uid = new_user(week[0])
     token = db.session_token(uid)
     assert db.check_token(uid, token) and not db.check_token(uid, "0" * 32) and not db.check_token(uid, "")
-    db.set_pin(uid, "9999")
-    assert not db.check_token(uid, token)                          # a new PIN ends old sign-in links
+    with db.connect() as con:                                       # a new password ends old sign-in links
+        con.execute("UPDATE users SET password_hash = 'other' WHERE id = ?", (uid,))
+    assert not db.check_token(uid, token)
 
 
 def test_migration_adds_pin_columns(tmp_path, monkeypatch):
-    """A database from before PINs gets the new columns and keeps its users."""
+    """A database from before PINs and emails gets the new columns and keeps its users."""
     import sqlite3
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)
@@ -180,8 +218,12 @@ def test_migration_adds_pin_columns(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)              # only SQLite files can be this old
     monkeypatch.setenv("NUTRI_DB_PATH", str(path))
     db.init_db()
-    assert db.verify_pin("Old", "") == ("no_pin", 1)
+    assert db.verify_login("Old", "") == ("needs_email", 1)
     assert db.get_user(1)["meals_per_day"] == 4                   # profiles from before the setting keep 4 meals
+    assert db.get_user(1)["email"] is None
+    db.set_credentials(1, "old@example.com", PASSWORD)
+    with pytest.raises(ValueError, match="surname"):                # that database still keeps names unique
+        new_user(UserProfile("old", 30, "male", 70, 175, 2, "maintain"), "other@example.com")
 
 
 def test_hosted_sign_in_links_survive_a_new_server(tmp_path, monkeypatch):
@@ -200,16 +242,17 @@ def test_postgres_schema_has_no_sqlite_words():
         assert word not in schema
 
 
-def test_names_are_unique_ignoring_case(temp_db):
-    uid = db.create_user(UserProfile("Sara", 30, "female", 60, 165, 2, "maintain", ""), "1234")
-    assert db.verify_pin("SARA", "1234") == ("ok", uid)
-    with pytest.raises(ValueError, match="taken"):
-        db.create_user(UserProfile("sara", 30, "female", 60, 165, 2, "maintain", ""), "1234")
+def test_postgres_tables_are_closed_to_the_supabase_web_api():
+    """Every table gets row level security, so Supabase's public web API can't read it."""
+    sql = " ".join(db.LOCK_TABLES_SQL)
+    for table in db.TABLES:
+        assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in sql
+    assert "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated" in sql
 
 
 def test_app_link_without_token_is_not_signed_in(temp_db):
     from streamlit.testing.v1 import AppTest
-    uid = db.create_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"), "4821")
+    uid = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"))
     at = AppTest.from_file("../app.py", default_timeout=120)
     at.query_params["user"] = str(uid)                              # guessing the id is not enough
     at.run()
@@ -220,23 +263,42 @@ def test_app_link_without_token_is_not_signed_in(temp_db):
 
 def test_app_sign_in(temp_db):
     from streamlit.testing.v1 import AppTest
-    uid = db.create_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"), "4821")
+    uid = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"))
     at = AppTest.from_file("../app.py", default_timeout=120).run()
-    at.text_input[0].input("nour")
-    at.text_input[1].input("1111")
+    at.text_input[0].input("NOUR@example.com")
+    at.text_input[1].input("wrong-password")
     at.button[0].click().run()
-    assert any("Wrong name or PIN" in e.value for e in at.error)
-    at.text_input[1].input("4821")
+    assert any("Wrong email or password" in e.value for e in at.error)
+    at.text_input[1].input(PASSWORD)
     at.button[0].click().run()
     assert not at.exception
     assert any(f"Signed in as **Nour**" in m.value for m in at.markdown)
     assert at.session_state.user_id == uid
 
 
+def test_app_old_profile_adds_an_email(temp_db, week):
+    from streamlit.testing.v1 import AppTest
+    uid = legacy_user(week[0], "4821")
+    at = AppTest.from_file("../app.py", default_timeout=120).run()
+    assert any("name and PIN" in c.value for c in at.caption)       # the sign-in form says how
+    sign_in(at, week[0].name, "4821")
+    assert not any("Signed in as" in m.value for m in at.markdown)  # nothing else opens until they add an email
+    at.text_input(key="add_email").input("sara@example.com")
+    at.text_input(key="add_password").input(PASSWORD)
+    at.text_input(key="add_again").input("something-else")
+    button(at, "Save and continue").click().run()
+    assert any("don't match" in e.value for e in at.error)
+    at.text_input(key="add_again").input(PASSWORD)
+    button(at, "Save and continue").click().run()
+    assert not at.exception
+    assert any("Signed in as **Sara**" in m.value for m in at.markdown)
+    assert db.verify_login("sara@example.com", PASSWORD) == ("ok", uid)
+
+
 # --- consent and deleting an account ----------------------------------------------------------------------------
-def sign_in(at, name, pin):
-    at.text_input[0].input(name)
-    at.text_input[1].input(pin)
+def sign_in(at, email, password):
+    at.text_input[0].input(email)
+    at.text_input[1].input(password)
     at.button[0].click().run()
     assert not at.exception
 
@@ -262,11 +324,11 @@ def test_new_user_must_agree_before_anything_is_saved(temp_db):
 
 def test_old_account_is_asked_for_consent_and_can_agree(temp_db):
     from streamlit.testing.v1 import AppTest
-    uid = db.create_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"), "4821")
+    uid = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"))
     with db.connect() as con:                                       # an account from before the consent box
         con.execute("UPDATE users SET consented_at = NULL WHERE id = ?", (uid,))
     at = AppTest.from_file("../app.py", default_timeout=120).run()
-    sign_in(at, "Nour", "4821")
+    sign_in(at, "nour@example.com", PASSWORD)
     assert not any("Signed in as" in m.value for m in at.markdown)  # nothing else opens until they answer
     button(at, "I agree and continue").click().run()
     assert not at.exception
@@ -274,26 +336,26 @@ def test_old_account_is_asked_for_consent_and_can_agree(temp_db):
     assert any("Signed in as **Nour**" in m.value for m in at.markdown)
 
 
-def test_delete_account_needs_the_pin_and_removes_everything(temp_db, week):
+def test_delete_account_needs_the_password_and_removes_everything(temp_db, week):
     from streamlit.testing.v1 import AppTest
     user, plan, targets, prefs = week
-    uid = db.create_user(user, "4821")
-    other = db.create_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"), "1111")
+    uid = new_user(user)
+    other = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"), password="other-pass-9")
     pid = db.save_plan(uid, plan, targets, prefs)
     kept = db.save_plan(other, plan, targets, prefs)
     db.save_survey(pid, 4, 4, 4, "yes")
     item = db.plan_items(pid).iloc[0]
     db.record_choice(pid, 0, item["slot"], "current", [(item["fdc_id"], item["name"])], [(item["fdc_id"], item["name"])])
     at = AppTest.from_file("../app.py", default_timeout=120).run()
-    sign_in(at, user.name, "4821")
+    sign_in(at, "sara@example.com", PASSWORD)
     at.session_state["goto"] = "Profile"
     at.run()
-    at.text_input(key="delete_pin").input("0000")
+    at.text_input(key="delete_password").input("other-pass-9")
     at.checkbox(key="delete_sure").check()
     button(at, "Delete my account").click().run()
     assert any("Nothing was deleted" in e.value for e in at.error)
     assert db.get_user(uid)
-    at.text_input(key="delete_pin").input("4821")
+    at.text_input(key="delete_password").input(PASSWORD)
     at.checkbox(key="delete_sure").check()
     button(at, "Delete my account").click().run()
     assert not at.exception
@@ -352,12 +414,12 @@ def test_old_account_answers_the_checklist_and_its_plan_is_rebuilt(temp_db, week
     from streamlit.testing.v1 import AppTest
     foods = pd.read_csv(FOODS_CLEAN)
     user, plan, targets, prefs = week
-    uid = db.create_user(user, "4821")
+    uid = new_user(user)
     db.save_plan(uid, plan, targets, prefs)
     with db.connect() as con:                                        # an account from before the checklist
         con.execute("UPDATE users SET allergies = NULL WHERE id = ?", (uid,))
     at = AppTest.from_file("../app.py", default_timeout=180).run()
-    sign_in(at, user.name, "4821")
+    sign_in(at, "sara@example.com", PASSWORD)
     assert not any("Signed in as" in m.value for m in at.markdown)   # nothing else opens until they answer
     button(at, "Save").click().run()
     assert any("tick your allergies" in e.value for e in at.error)
@@ -374,12 +436,12 @@ def test_old_account_answers_the_checklist_and_its_plan_is_rebuilt(temp_db, week
 def test_old_account_with_no_allergies_keeps_its_plan(temp_db, week):
     from streamlit.testing.v1 import AppTest
     user, plan, targets, prefs = week
-    uid = db.create_user(user, "4821")
+    uid = new_user(user)
     db.save_plan(uid, plan, targets, prefs)
     with db.connect() as con:
         con.execute("UPDATE users SET allergies = NULL WHERE id = ?", (uid,))
     at = AppTest.from_file("../app.py", default_timeout=180).run()
-    sign_in(at, user.name, "4821")
+    sign_in(at, "sara@example.com", PASSWORD)
     at.checkbox(key="pfallergy_none").check()
     button(at, "Save").click().run()
     assert not at.exception

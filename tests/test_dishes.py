@@ -148,8 +148,9 @@ def test_app_setting_and_arabic(tmp_path, monkeypatch):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Sherif")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("sherif@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     next(r for r in at.radio if "Egyptian dishes" in r.label).set_value("often")
     at.button[0].click().run()
     assert not at.exception

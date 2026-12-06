@@ -12,6 +12,8 @@ short_description: AI personalized weekly meal plans from USDA food data
 # NutriPlan AI: Personalized Nutrition Recommendation System
 
 Graduation project, Faculty of Artificial Intelligence. Supervisor: Dr Eid Emary.
+Source code: [github.com/mariofayez04/Grad-Project-Code](https://github.com/mariofayez04/Grad-Project-Code).
+Live site: [grad-project-code.vercel.app](https://grad-project-code.vercel.app).
 
 A web app that turns a short profile and a free-text sentence like
 *"I hate mushrooms and I'm allergic to shrimp"* into a 7-day meal plan that hits the user's calorie and
@@ -23,7 +25,7 @@ macro targets, and learns from the meals the user actually eats.
 
 | Input | Output |
 |---|---|
-| Name + PIN (private sign-in), age, biological sex, weight, height, activity level (1-3), goal, meals per day (3-5), optional diet mode (diabetes-friendly, low-salt) | Daily calorie target and macro split (g), plus fiber, sugars, saturated fat, sodium, potassium, calcium and iron |
+| Name, email + password (private sign-in, Supabase Auth on the live site), age, biological sex, weight, height, activity level (1-3), goal, meals per day (3-5), optional diet mode (diabetes-friendly, low-salt) | Daily calorie target and macro split (g), plus fiber, sugars, saturated fat, sodium, potassium, calcium and iron |
 | Free-text preferences and allergies | 7-day plan with 3, 4 or 5 meals a day and gram portions, incl. 20 Egyptian dishes (koshari, ful, molokhia...) |
 | "Eaten" tick under every meal | Next week's plan adapted to what was eaten and skipped |
 | "Log weight" (Progress page) | Weight chart vs the plan's expected trend, pace per week, targets that follow your weight |
@@ -46,7 +48,8 @@ foods ──► embeddings.py ────► 384-d vectors (all-MiniLM-L6-v2), 
             planner.py ─────► 7-day plan: score candidates, combine 2-4 foods, solve grams (bounded least squares)
                               + swap a food: same meal component, nearest in embedding + macro space
 checkboxes ► feedback.py ───► taste vector + food / family penalties for next week
-            app.py ─────────► Streamlit UI, SQLite storage
+            app.py ─────────► Streamlit UI
+            db.py, auth.py ─► storage (SQLite on your PC, Supabase Postgres live) + sign-in (Supabase Auth live)
 ```
 
 **Where AI is used (and where it isn't):**
@@ -86,7 +89,7 @@ The port is bound to `127.0.0.1`, so only this PC can reach the app.
 ## Tests and evaluation
 
 ```bash
-python -m pytest tests -q     # 294 tests (~5 min)
+python -m pytest tests -q     # 305 tests (~8 min)
 python -m src.evaluate        # writes data/evaluation/results.md (~10-15 min)
 python -m src.simulate        # feedback-loop experiment only
 python -m src.heldout         # held-out sentences only
@@ -100,7 +103,7 @@ See [data/evaluation/results.md](data/evaluation/results.md) for the numbers use
    `data/evaluation/heldout_sentences.xlsx` to 5-10 people who did not build the app. They write how they would
    describe their likes, dislikes and allergies, and what the app should understand (Instructions tab). Put the
    filled sheets' rows into that one file in `data/evaluation/` (keep the header), then run `python -m src.evaluate`.
-2. **One-week pilot (the app).** Each tester makes a profile (name + PIN), follows the plan for a week, ticks the
+2. **One-week pilot (the app).** Each tester makes a profile (email + password), follows the plan for a week, ticks the
    meals they eat, opens **"Rate this week"** in the "Finish the week" section of the Progress page, then presses
    **Finish week**.
    A second week shows whether the plan learned. `python -m src.evaluate` then reports meals eaten per week, swaps,
@@ -109,24 +112,40 @@ See [data/evaluation/results.md](data/evaluation/results.md) for the numbers use
 3. Tell testers the app is for education only, ask for their OK to use their anonymous answers in the report, and
    run it on one PC (or the local Docker app) so everyone's data is in the same `data/app.db`.
 
-## Host on Vercel
+## Host on Vercel with Supabase
 
-The project is ready for Vercel's Container Runtime (`Dockerfile`, `vercel.json`). Vercel doesn't keep files on its
-servers, so accounts and plans need a hosted Postgres database. Without one, every restart deletes them.
+The app runs on Vercel's Container Runtime (`Dockerfile`, `vercel.json`), built from this GitHub repository. Vercel
+doesn't keep files on its servers, so the data lives in Supabase: its Postgres database holds the accounts and plans,
+and Supabase Auth checks emails and passwords. Supabase can't run the Python app itself.
 
-1. Create a free Postgres database, for example at neon.tech, in a European region (the app runs in Frankfurt), and
-   copy its connection string.
-2. Import this GitHub repository in Vercel and set these environment variables:
+Supabase project `nutriplan` (Frankfurt, `eu-central-1`, free plan):
+
+1. **Authentication → Sign In / Providers → Email:** switch **Confirm email** off. On the free plan Supabase only
+   sends emails to the project's own team, so nobody else could confirm an address.
+2. **Connect → Transaction pooler:** copy the connection string (port 6543) and put the database password in it. If
+   you don't know the password, reset it in **Project Settings → Database**. The direct connection doesn't work from
+   Vercel (it needs IPv6).
+3. In Vercel, remove any old database integration (Neon) from the project, then set these environment variables and
+   redeploy:
    - `PORT` = `8501`
-   - `DATABASE_URL` = the connection string
-3. Deploy, and use the production address (preview deployments shut down after 30 seconds without traffic).
+   - `DATABASE_URL` = the transaction pooler connection string
+   - `SUPABASE_URL` = `https://jsytjujzsmbhuhfvavum.supabase.co`
+   - `SUPABASE_PUBLISHABLE_KEY` = the publishable key (`sb_publishable_...`, Project Settings → API Keys; it is meant
+     to be public)
 
-With `DATABASE_URL` set the app creates its tables by itself and uses Postgres. Without it, it uses `data/app.db`.
+The app creates its tables by itself and turns on row level security for each one, so Supabase's public web API
+(the Data API) can't read them; only the app's own database connection can. Without `DATABASE_URL` the app uses
+`data/app.db`, and without the two `SUPABASE_` settings it checks passwords itself (salted PBKDF2 hashes), so your
+PC and the tests work offline.
 
-Note: Vercel's free plan closes the live connection after 5 minutes and stops idle servers. The page reconnects and
-stays signed in, but it can take about 20 seconds when a new server has to start, and a half-filled form is lost.
+Notes:
+- Vercel's free plan closes the live connection after 5 minutes and stops idle servers. The page reconnects and stays
+  signed in, but it can take about 20 seconds when a new server has to start, and a half-filled form is lost.
+- A free Supabase project is paused after 7 days without activity. Press **Restore** in the Supabase dashboard
+  before a demo if the site can't reach its database.
+- "Delete my account" removes the profile, its data and the Supabase Auth account together.
 
-To run the tests on Postgres, point them at a throwaway database (every test wipes it):
+To run the tests on Postgres, point them at a throwaway database (every test wipes it), never at the live project:
 `TEST_DATABASE_URL=postgresql://... python -m pytest tests -q`
 
 ## Deploy for free (Hugging Face Spaces)
@@ -160,7 +179,8 @@ src/calculator.py     Phase 2: calories and macros
 src/parser.py         Phase 3: free-text preferences and allergies
 src/embeddings.py     Phase 4: food embeddings
 src/planner.py        Phase 5: weekly meal planner
-src/db.py             Phase 6: SQLite storage
+src/db.py             Phase 6: storage (SQLite, or Postgres on Supabase)
+src/auth.py           email + password sign-in (Supabase Auth, or hashed passwords offline)
 src/feedback.py       Phase 7: weekly learning loop
 src/simulate.py       Phase 7: simulated users for evaluation
 src/shopping.py       weekly shopping list (raw / dry amounts to buy)

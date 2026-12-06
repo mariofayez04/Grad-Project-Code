@@ -84,7 +84,7 @@ def temp_db(tmp_path, monkeypatch):
 
 
 def test_profile_keeps_meals_per_day(temp_db):
-    uid = db.create_user(user(5), "1234")
+    uid = db.create_user(user(5), "user@example.com", "password1")
     assert db.get_user(uid)["meals_per_day"] == 5
     db.update_user(uid, user(3))
     assert db.get_user(uid)["meals_per_day"] == 3
@@ -110,8 +110,9 @@ def test_app_five_meals(temp_db):
     at.checkbox(key="pf_consent").check()
     at.checkbox(key="pfallergy_none").check()
     at.text_input[0].input("Hana")
-    at.text_input[1].input("1234")
-    at.text_input[2].input("1234")
+    at.text_input[1].input("hana@example.com")
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password1")
     next(r for r in at.radio if r.label == "Meals per day").set_value(5)
     at.button[0].click().run()
     assert not at.exception

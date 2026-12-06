@@ -14,6 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from src import db
+from src.auth import MIN_PASSWORD, AuthError, validate_email, validate_password
 from src.calculator import ACTIVITY_LABELS, DEFAULT_MEALS, GOAL_LABELS, MEALS_LABELS, UserProfile, calculate_targets
 from src.config import FOODS_CLEAN
 from src.dishes import ARABIC, load_recipes, recipe_line
@@ -407,11 +408,12 @@ CONSENT_TEXT = ("I agree that NutriPlan may store and use my details to plan my 
 # --- signing in and the profile form ------------------------------------------------------------------------
 def set_user(user_id):
     """Remember the signed-in user in the session and in the URL (?user=ID&t=signature), so a page reload
-    keeps you signed in. The signature comes from the server secret + the PIN, so the link can't be guessed."""
+    keeps you signed in. The signature comes from the server secret + the sign-in details, so the link can't be guessed."""
     st.session_state.user_id = user_id
     st.query_params.clear()
-    if user_id is not None:
-        st.query_params.update(user=str(user_id), t=db.session_token(user_id))
+    token = db.session_token(user_id) if user_id is not None else None
+    if token:  # a profile from before PINs has none until it adds an email: it stays signed in until a reload
+        st.query_params.update(user=str(user_id), t=token)
 
 
 def current_user_id():
@@ -428,48 +430,68 @@ def current_user_id():
 
 
 def sign_in_form():
-    """Name + PIN. Profiles made before PINs existed are asked to create one."""
-    pending = st.session_state.get("needs_pin")
-    if pending:
-        st.info(f"**{pending['name']}** has no PIN yet. Create one to protect this profile.")
-        with st.form("new_pin", border=False):
-            pin = st.text_input("New PIN (4 to 8 digits)", type="password", max_chars=8)
-            again = st.text_input("Repeat PIN", type="password", max_chars=8)
-            ok = st.form_submit_button("Save PIN and sign in", type="primary", width="stretch")
-        if ok:
-            try:
-                if pin != again:
-                    raise ValueError("The two PINs don't match.")
-                db.set_pin(pending["id"], pin)
-                st.session_state.pop("needs_pin")
-                set_user(pending["id"])
-                st.rerun()
-            except ValueError as e:
-                st.error(str(e))
-        st.button("Cancel", on_click=lambda: st.session_state.pop("needs_pin", None), width="stretch")
-        return
-
+    """Email + password. A profile from before email sign-in types its name and PIN once, then adds an email."""
     with st.form("sign_in", border=False):
-        name = st.text_input("Name", autocomplete="username")
-        pin = st.text_input("PIN", type="password", max_chars=8, autocomplete="current-password")
+        email = st.text_input("Email", autocomplete="email")
+        password = st.text_input("Password", type="password", autocomplete="current-password")
         ok = st.form_submit_button("Sign in", type="primary", width="stretch")
     st.caption("You stay signed in on this device after a reload.")
+    if db.has_legacy_profiles():
+        st.caption("Made your profile with a name and PIN? Type your name and PIN here once, then add an email.")
     if ok:
-        result, uid = db.verify_pin(name, pin)
-        if result == "ok":
+        try:
+            result, uid = db.verify_login(email, password)
+        except AuthError as e:
+            st.error(str(e))
+            return
+        if result in ("ok", "needs_email"):
             set_user(uid)
             st.rerun()
-        elif result == "no_pin":
-            st.session_state.needs_pin = {"id": uid, "name": name.strip()}
-            st.rerun()
+        elif result == "no_profile":
+            st.error("This account has no profile yet. Choose New user and sign up with the same email and password.")
         elif result == "locked":
-            st.error(f"Too many wrong PINs. This profile is locked for {db.LOCK_MINUTES} minutes.")
+            st.error(f"Too many wrong passwords. This account is locked for {db.LOCK_MINUTES} minutes.")
         else:
-            st.error("Wrong name or PIN.")
+            st.error("Wrong email or password.")
+
+
+def password_fields(prefix):
+    """Password and repeat, side by side. Returns both."""
+    c1, c2 = st.columns(2)
+    password = c1.text_input("Password", type="password", key=f"{prefix}_password", autocomplete="new-password",
+                             help=f"At least {MIN_PASSWORD} characters.")
+    again = c2.text_input("Repeat password", type="password", key=f"{prefix}_again", autocomplete="new-password")
+    return password, again
+
+
+def email_page(user):
+    """A profile from before email sign-in (name + PIN) adds an email and a password before anything else."""
+    st.markdown(BRAND, unsafe_allow_html=True)
+    with st.container(key="card_consent"):
+        st.markdown(f'<div class="card-title">Add an email and a password, {html.escape(user["name"])}</div>',
+                    unsafe_allow_html=True)
+        st.markdown("NutriPlan now signs people in with an email address and a password instead of a name and PIN. "
+                    "Your plans and history stay as they are.")
+        with st.form("add_email", border=False):
+            email = st.text_input("Email", key="add_email", autocomplete="email")
+            password, again = password_fields("add")
+            ok = st.form_submit_button("Save and continue", type="primary", width="stretch")
+        st.button("Sign out", key="email_signout", on_click=set_user, args=(None,), width="stretch")
+    if ok:
+        try:
+            if password != again:
+                raise AuthError("The two passwords don't match.")
+            db.set_credentials(user["id"], email, password)
+        except AuthError as e:
+            st.error(str(e))
+            return
+        set_user(user["id"])  # the sign-in link changes with the new details
+        st.rerun()
 
 
 def profile_form(user, targets=None):
-    """Profile fields. New user: name + PIN; signed-in user: name fixed. Returns (profile, pin) when submitted.
+    """Profile fields. New user: name, email and password; signed-in user: name and email fixed.
+    Returns (profile, (email, password)) for a new user, (profile, None) otherwise, when submitted.
     A signed-in user gets the wide layout (form + a summary column with the button)."""
     u = user or {}
     with st.form("profile", border=False):
@@ -480,12 +502,13 @@ def profile_form(user, targets=None):
         with main:
             with st.container(key="pfsec_account"):
                 st.markdown('<div class="card-title">Account</div>', unsafe_allow_html=True)
-                name = st.text_input("Name", value=u.get("name", ""), disabled=user is not None)
+                name = st.text_input("Name", value=u.get("name", ""), disabled=user is not None,
+                                     help="Shown in the app. You sign in with your email.")
                 if user is None:
-                    c1, c2 = st.columns(2)
-                    pin = c1.text_input("PIN (4 to 8 digits)", type="password", max_chars=8,
-                                        help="You sign in with your name and this PIN.")
-                    again = c2.text_input("Repeat PIN", type="password", max_chars=8)
+                    email = st.text_input("Email", key="pf_email", autocomplete="email")
+                    password, again = password_fields("pf")
+                else:
+                    st.text_input("Email", value=u.get("email") or "", disabled=True, key="pf_email_shown")
 
             with st.container(key="pfsec_body"):
                 st.markdown('<div class="card-title">About you</div>', unsafe_allow_html=True)
@@ -561,17 +584,17 @@ def profile_form(user, targets=None):
         if not consent:
             st.error("Please tick the box to agree, so that your details can be saved.")
             return None
-        if pin != again:
-            st.error("The two PINs don't match.")
-            return None
         try:
-            db.validate_pin(pin)
-        except ValueError as e:
+            validate_email(email)
+            validate_password(password)
+            if password != again:
+                raise AuthError("The two passwords don't match.")
+        except AuthError as e:
             st.error(str(e))
             return None
     profile = UserProfile(name.strip(), int(age), sex, float(weight), float(height), int(activity), goal, prefs_text.strip(),
                           int(meals), "|".join(sorted(chosen)), egyptian, "|".join(ticked))
-    return profile, (pin if user is None else None)
+    return profile, ((email, password) if user is None else None)
 
 
 def allergy_checks(current):
@@ -630,31 +653,37 @@ def consent_page(user):
 
 
 def delete_account(user):
-    """Permanently remove the account. Asks for the PIN, so nobody else at an open browser can do it."""
+    """Permanently remove the account, including its sign-in. Asks for the password, so nobody else at an open
+    browser can do it."""
     with st.expander("Delete my account"):
-        st.markdown("This permanently removes your profile, plans, meals, weight entries and ratings. It can't be undone.")
+        st.markdown("This permanently removes your account, profile, plans, meals, weight entries and ratings. "
+                    "It can't be undone.")
         with st.form("delete_account", border=False):
-            pin = st.text_input("Your PIN", type="password", max_chars=8, key="delete_pin")
+            password = st.text_input("Your password", type="password", key="delete_password")
             sure = st.checkbox("Yes, delete everything", key="delete_sure")
             ok = st.form_submit_button("Delete my account", width="stretch", icon=":material/delete:")
     if ok:
         if not sure:
             st.error("Please tick the box to confirm.")
             return
-        result, _ = db.verify_pin(user["name"], pin)
-        if result == "ok":
+        try:
+            result, uid = db.verify_login(user["email"], password)
+        except AuthError as e:
+            st.error(str(e))
+            return
+        if result == "ok" and uid == user["id"]:
             db.delete_user(user["id"])
             set_user(None)
             st.session_state.account_deleted = True
             st.rerun()
         elif result == "locked":
-            st.error(f"Too many wrong PINs. Try again in {db.LOCK_MINUTES} minutes.")
+            st.error(f"Too many wrong passwords. Try again in {db.LOCK_MINUTES} minutes.")
         else:
-            st.error("That PIN isn't right. Nothing was deleted.")
+            st.error("That password isn't right. Nothing was deleted.")
 
 
 def signed_out_page():
-    """Welcome: what the app does on the left, Sign in / New user on the right. Returns (profile, pin) or None."""
+    """Welcome: what the app does on the left, Sign in / New user on the right. Returns profile_form's answer or None."""
     if st.session_state.pop("account_deleted", False):
         st.success("Your account and all its data have been deleted.")
     brand, switch = st.columns([3, 1], vertical_alignment="center")
@@ -704,6 +733,8 @@ def top_bar(user, plan):
             theme_switch()
             with st.popover(user["name"], icon=":material/person:"):
                 st.markdown(f"Signed in as **{user['name']}**")
+                if user.get("email"):
+                    st.caption(user["email"])
                 st.button("Edit profile", on_click=go_to, args=("Profile",), key="menu_profile", width="stretch",
                           icon=":material/tune:")
                 st.button("Sign out", on_click=set_user, args=(None,), key="menu_signout", width="stretch",
@@ -1403,12 +1434,12 @@ def no_plan_yet():
 
 def save_profile(submitted, foods, emb):
     """Create the user (new) or update the profile, then build this week's plan and open it."""
-    profile, pin = submitted
+    profile, account = submitted
     try:
         with st.spinner("Building your 7-day plan..."):
             calculate_targets(profile)  # validate before saving anything
-            if pin is not None:
-                user_id = db.create_user(profile, pin)
+            if account is not None:
+                user_id = db.create_user(profile, *account)
             else:
                 user_id = current_user_id()
                 history = db.weight_history(user_id)
@@ -1436,6 +1467,11 @@ def main():
         submitted = signed_out_page()
         if submitted is not None:
             save_profile(submitted, foods, emb)
+        st.markdown(FOOTER, unsafe_allow_html=True)
+        return
+
+    if not user.get("email"):
+        email_page(user)
         st.markdown(FOOTER, unsafe_allow_html=True)
         return
 
