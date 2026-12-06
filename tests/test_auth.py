@@ -68,6 +68,20 @@ def test_supabase_database_setting_wins_over_an_old_database_url(monkeypatch):
     assert db.database_url() == "postgresql://neon.example/db"
 
 
+def test_password_with_special_characters_is_encoded(monkeypatch):
+    """A pasted password with / ? # @ must not end the address early (the live site once looked for a server
+    named after the user)."""
+    from psycopg.conninfo import conninfo_to_dict
+    host = "aws-1-eu-central-1.pooler.supabase.com"
+    for password in ("ab/cd?ef#gh@ij", "plain123", "50%off"):
+        monkeypatch.setenv("SUPABASE_DB_URL", f" postgresql://postgres.ref:{password}@{host}:6543/postgres ")
+        parts = conninfo_to_dict(db.database_url())
+        assert (parts["host"], parts["port"], parts["user"], parts["dbname"]) == (host, "6543", "postgres.ref", "postgres")
+        assert parts["password"] == password
+    monkeypatch.setenv("SUPABASE_DB_URL", f"postgresql://postgres.ref:ab%2Fcd@{host}:6543/postgres")  # already encoded
+    assert conninfo_to_dict(db.database_url())["password"] == "ab/cd"
+
+
 def test_sign_up_keeps_no_password_here(supabase):
     uid = db.create_user(person(), "Mona@Example.com", PASSWORD)
     assert supabase.users == {"mona@example.com": ("uuid-1", PASSWORD)}

@@ -25,6 +25,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import numpy as np
 import pandas as pd
@@ -154,7 +155,20 @@ def db_path():
 def database_url():
     """The hosted Postgres database, if this server has one. SUPABASE_DB_URL comes first: on Vercel the old Neon
     integration keeps re-adding its own DATABASE_URL, which must not win over Supabase."""
-    return os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL", "")
+    return _encode_password(os.environ.get("SUPABASE_DB_URL") or os.environ.get("DATABASE_URL", ""))
+
+
+def _encode_password(url):
+    """postgresql://user:password@host:port/db with the password percent-encoded. A password pasted as it is may
+    hold characters such as / ? # @, which the standard parser reads as the end of the address: the connection
+    then looks for a server named after the user. The last @ always starts the host."""
+    url = url.strip().strip("\"'")
+    scheme, sep, rest = url.partition("://")
+    at = rest.rfind("@")
+    user, colon, password = rest[:max(at, 0)].partition(":")
+    if not sep or at < 0 or not colon:
+        return url
+    return f"{scheme}://{user}:{quote(unquote(password), safe='')}@{rest[at + 1:]}"
 
 
 def _postgres_schema():
