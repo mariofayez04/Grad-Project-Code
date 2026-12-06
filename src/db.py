@@ -162,14 +162,19 @@ def database_url():
 def _encode_password(url):
     """postgresql://user:password@host:port/db with the password percent-encoded. A password pasted as it is may
     hold characters such as / ? # @, which the standard parser reads as the end of the address: the connection
-    then looks for a server named after the user. The last @ always starts the host."""
+    then looks for a server named after the user. The last @ always starts the host.
+    Supabase shows the address with the password as [YOUR-PASSWORD]; square brackets left around a pasted password
+    are removed (generated Supabase passwords never contain them)."""
     url = url.strip().strip("\"'")
     scheme, sep, rest = url.partition("://")
     at = rest.rfind("@")
     user, colon, password = rest[:max(at, 0)].partition(":")
     if not sep or at < 0 or not colon:
         return url
-    return f"{scheme}://{user}:{quote(unquote(password), safe='')}@{rest[at + 1:]}"
+    password = unquote(password)
+    if len(password) > 2 and password[0] == "[" and password[-1] == "]":
+        password = password[1:-1]
+    return f"{scheme}://{user}:{quote(password, safe='')}@{rest[at + 1:]}"
 
 
 def _postgres_schema():
