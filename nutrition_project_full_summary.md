@@ -1003,8 +1003,10 @@ After a full review (rated 8.5/10), every bug found was fixed and four add-ons w
 `users.session_version` and the indexes `idx_plans_user`, `idx_swaps_plan` and `idx_choices_plan` to Supabase. Icon words are
 hidden from screen readers on the live site too.
 
-**Still to do by the user:** add the GitHub repository secret `SUPABASE_DB_URL` (Settings -> Secrets and variables -> Actions), the
-same value as in Vercel, so the keep-alive workflow can run; until then it fails with "Add the SUPABASE_DB_URL secret first".
+**Keep-alive secret done (2026-12-07):** the repository secret `SUPABASE_DB_URL` is set (Settings -> Secrets and variables ->
+Actions), and the first hand-started run of "Keep Supabase awake" passed: both steps ("Touch the database" and "Wake the live
+site") succeeded. From now on it runs every Monday and Thursday at 06:17 UTC. If the database password is ever changed, update
+this secret and `SUPABASE_DB_URL` in Vercel too.
 
 **Vercel cleanup done (2026-12-07):** the five older deployments (b8954fb, f13114d, 8804a56, f8493be, d4c2eeb) and three older
 images were deleted. Only the live deployment 942c7cf and its image (about 1 GB) are left. Deleted deployments can be restored
