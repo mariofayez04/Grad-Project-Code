@@ -1005,4 +1005,7 @@ hidden from screen readers on the live site too.
 
 **Still to do by the user:** add the GitHub repository secret `SUPABASE_DB_URL` (Settings -> Secrets and variables -> Actions), the
 same value as in Vercel, so the keep-alive workflow can run; until then it fails with "Add the SUPABASE_DB_URL secret first".
-Delete the older Vercel deployment and its image (each kept deployment uses about 1 GB of each free storage limit).
+
+**Vercel cleanup done (2026-12-07):** the five older deployments (b8954fb, f13114d, 8804a56, f8493be, d4c2eeb) and three older
+images were deleted. Only the live deployment 942c7cf and its image (about 1 GB) are left. Deleted deployments can be restored
+from Recently Deleted on the Deployments page for a while. Repeat this after each new deploy so the free storage limits stay clear.
