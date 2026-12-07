@@ -2,7 +2,7 @@
 
 Everything decided and discussed in this chat, in one place. Sections 1–6 are decisions and reasoning, 7–11 are the build reference, 12–15 are extras (other models, gotchas, report tips, scope control).
 
-> **Current status (2026-12-06):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions and meal rules. Sign-in is now email + password through Supabase Auth, and the database moves from Neon to Supabase (17.17; 305 tests pass). The site is live on Vercel (grad-project-code.vercel.app). The report is written (`report/`, 54 pages). Section 16 is the checklist, section 17 the full progress log. What is left: held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
+> **Current status (2026-12-07):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions, meal rules, a Skipped button, sign-in links that expire, and a keep-alive job for Supabase. Sign-in is email + password through Supabase Auth, and the database is Supabase Postgres (17.17-17.19; 317 tests pass on SQLite and PostgreSQL). The site is live on Vercel (grad-project-code.vercel.app). The report is written (`report/`, 54 pages), and the Part B presentation and demo video script are ready (17.19). Section 16 is the checklist, section 17 the full progress log. What is left: record the demo video, held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
 
 ---
 
@@ -998,3 +998,11 @@ After a full review (rated 8.5/10), every bug found was fixed and four add-ons w
 **Report**: numbers, Eaten/Skipped wording, sign-in link expiry and figures 1-1, 3-1, 3-2, 3-3, 4-1, 4-8, 4-9 and 5-1 updated; chapter word count unchanged.
 
 **Presentation** (`report/Presentation Mario Fayez Sobhy 23510186.pptx`, 17 slides with speaker notes, native charts) and the demo video script (`report/demo_script.md`) for TM471 Part B. The video must be recorded by the student in their own voice.
+
+**Live check (2026-12-07):** commit `942c7cf` deployed on Vercel; the live sign-in page loads, and on start-up the new version added
+`users.session_version` and the indexes `idx_plans_user`, `idx_swaps_plan` and `idx_choices_plan` to Supabase. Icon words are
+hidden from screen readers on the live site too.
+
+**Still to do by the user:** add the GitHub repository secret `SUPABASE_DB_URL` (Settings -> Secrets and variables -> Actions), the
+same value as in Vercel, so the keep-alive workflow can run; until then it fails with "Add the SUPABASE_DB_URL secret first".
+Delete the older Vercel deployment and its image (each kept deployment uses about 1 GB of each free storage limit).
