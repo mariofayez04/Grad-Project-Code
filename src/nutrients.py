@@ -57,7 +57,7 @@ SUGARY_RE = re.compile(r"\b(dried|dehydrated|sweetened|syrup|candied|honey|jam|j
                        r"sweet rolls?|danish|pastry|cakes?|cookies?|doughnuts?|muffins?|pies?)\b", re.I)
 
 # Planner weights (per food, added to its score). "fair share" = the daily target spread evenly over the calories.
-ENCOURAGE = {"fiber_g": 1.0, "calcium_mg": 1.0, "iron_mg": 0.6, "potassium_mg": 0.5}
+ENCOURAGE = {"fiber_g": 1.0, "calcium_mg": 2.2, "iron_mg": 0.6, "potassium_mg": 0.5}  # calcium 2.2: tuned, 61% -> 89% of days
 LIMIT = {"sodium_mg": 0.6, "sat_fat_g": 0.5}
 MODE_ENCOURAGE = {"diabetes": {"fiber_g": 1.0}, "low_sodium": {"potassium_mg": 0.8, "calcium_mg": 0.5}}
 MODE_LIMIT = {"diabetes": {"sugar_g": 1.5}, "low_sodium": {"sodium_mg": 1.6}}

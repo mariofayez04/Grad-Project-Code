@@ -31,19 +31,22 @@ def ids(foods, pattern, n=1):
 
 
 def toy_week(eaten_meal, skipped_meal, week=1):
-    """Two meals: one eaten, one skipped (NULL)."""
-    rows = [(0, "lunch", fid, 1) for fid in eaten_meal] + [(0, "dinner", fid, None) for fid in skipped_meal]
+    """Two meals: one eaten, one skipped."""
+    rows = [(0, "lunch", fid, 1) for fid in eaten_meal] + [(0, "dinner", fid, 0) for fid in skipped_meal]
     df = pd.DataFrame(rows, columns=["day_index", "slot", "fdc_id", "eaten"])
     df["name"] = df["fdc_id"].astype(str)
     df["week_number"] = week
     return df
 
 
-def test_unanswered_counts_as_skipped():
+def test_eaten_skipped_and_unanswered_meals():
     week = toy_week([1, 2], [3])
-    assert meal_status(week)["eaten"].tolist() == [False, True]  # dinner (NULL) skipped, lunch eaten
+    assert meal_status(week)["eaten"].tolist() == [0, 1]           # dinner skipped, lunch eaten
     assert acceptance_rate(week) == 0.5
     assert split_foods(week) == ([1, 2], [3])
+    week.loc[week["slot"] == "dinner", "eaten"] = None              # no answer: not eaten, but not a dislike either
+    assert acceptance_rate(week) == 0.5
+    assert split_foods(week) == ([1, 2], [])
 
 
 def test_taste_moves_towards_eaten(foods, emb):
@@ -75,7 +78,7 @@ def test_family_penalty_spreads_to_same_food(foods):
     beef = ids(foods, r"^Beef, .*cooked", 4)
     rice = ids(foods, r"^Rice, white", 1)
     # beef meals always skipped; rice eaten in other meals and skipped once alongside beef
-    rows = [(d, "dinner", f, None) for d, f in enumerate(beef[:3])] + [(0, "dinner", rice[0], None)]
+    rows = [(d, "dinner", f, 0) for d, f in enumerate(beef[:3])] + [(0, "dinner", rice[0], 0)]
     rows += [(d, "lunch", rice[0], 1) for d in range(3)]
     week = pd.DataFrame(rows, columns=["day_index", "slot", "fdc_id", "eaten"]).assign(name="x", week_number=1)
     p = food_penalties(week, foods)
@@ -163,7 +166,7 @@ def test_family_penalty_reaches_dishes(foods):
     """Beef skipped more than average -> dishes made with beef are pushed down too, other dishes are not."""
     beef = ids(foods, r"^Beef, .*cooked", 3)
     rice = ids(foods, r"^Rice, white", 1)
-    rows = [(d, "dinner", f, None) for d, f in enumerate(beef)] + [(d, "lunch", rice[0], 1) for d in range(3)]
+    rows = [(d, "dinner", f, 0) for d, f in enumerate(beef)] + [(d, "lunch", rice[0], 1) for d in range(3)]
     week = pd.DataFrame(rows, columns=["day_index", "slot", "fdc_id", "eaten"]).assign(name="x", week_number=1)
     p = food_penalties(week, foods)
     assert p.get(dish_id(foods, "Bamya with rice"), 0) > 0 and p.get(dish_id(foods, "Kofta"), 0) > 0
@@ -174,8 +177,16 @@ def test_skipped_dish_counts_for_its_ingredients(foods):
     """Skipping beef dishes again and again also pushes down a plain beef cut never shown."""
     dishes = [dish_id(foods, n) for n in ("Bamya with rice", "Kofta", "Hawawshi")]
     lentils = ids(foods, r"^Lentils, mature seeds, cooked", 1)[0]
-    rows = [(d, "dinner", f, None) for d, f in enumerate(dishes)] + [(d, "lunch", lentils, 1) for d in range(3)]
+    rows = [(d, "dinner", f, 0) for d, f in enumerate(dishes)] + [(d, "lunch", lentils, 1) for d in range(3)]
     week = pd.DataFrame(rows, columns=["day_index", "slot", "fdc_id", "eaten"]).assign(name="x", week_number=1)
     p = food_penalties(week, foods)
     steak = ids(foods, r"^Beef, .*steak.*cooked", 1)[0]
     assert p.get(steak, 0) > 0 and lentils in p and p[lentils] < 0         # beef down, eaten lentils up
+
+
+def test_what_i_learned_lists_a_name_once():
+    import pandas as pd
+    from src.feedback import week_summary
+    week = pd.DataFrame([(0, "lunch", 1, 0), (1, "lunch", 2, 0), (2, "lunch", 3, 1)], columns=["day_index", "slot", "fdc_id", "eaten"])
+    week["name"] = ["Chicken, breast, cooked, grilled", "Chicken, breast, cooked, grilled", "Rice, white"]
+    assert week_summary(week)["most_skipped"] == [("Chicken, breast, cooked, grilled", 2)]

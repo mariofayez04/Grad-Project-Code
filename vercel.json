@@ -1,5 +1,7 @@
 {
   "framework": "container",
-  "regions": ["fra1"],
-  "ignoreCommand": "git diff --quiet ${VERCEL_GIT_PREVIOUS_SHA:-HEAD^} HEAD -- . ':!report' ':!tests' ':!notebooks' ':!data/evaluation' ':!*.md' ':!.claude'"
+  "regions": [
+    "fra1"
+  ],
+  "ignoreCommand": "git diff --quiet ${VERCEL_GIT_PREVIOUS_SHA:-HEAD^} HEAD -- . ':!report' ':!tests' ':!notebooks' ':!data/evaluation' ':!*.md' ':!.claude' ':!.github'"
 }

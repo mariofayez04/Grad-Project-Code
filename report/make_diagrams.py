@@ -49,7 +49,7 @@ def methodology():
              ("3  Language", "NER model and\ndictionary read typed\npreferences; a safety\nlayer guards allergies"),
              ("4  Embeddings", "Pre-trained model turns\nevery food into a\n384-number vector,\ncomputed once"),
              ("5  Planner", "Filter, score, combine,\nthen solve the grams\nwith bounded least\nsquares"),
-             ("6  Web app", "Streamlit pages, sign-in\nwith PIN, database,\nshopping list, PDF,\nweight tracking"),
+             ("6  Web app", "Streamlit pages, email\nsign-in, database,\nshopping list, PDF,\nweight tracking"),
              ("7  Learning", "Eaten, skipped, swapped\nand chosen foods update\nthe taste vector and\nfood penalties"),
              ("8  Evaluation", "Accuracy, allergy safety,\nparser tests, simulated\ntesters, hosted\ndeployment")]
     fig, ax = canvas(9.4, 4.5)
@@ -118,8 +118,8 @@ def use_case():
         ax.add_patch(Ellipse((x, y), w, h, fc=fill, ec=LINE, lw=1))
         ax.text(x, y, text, ha="center", va="center", fontsize=8.4, color=INK, linespacing=1.1)
 
-    left = ["Sign up / sign in\nwith a PIN", "Enter profile and\npreferences", "Generate weekly plan", "View plan, nutrients\nand shopping list",
-            "Tick meals eaten", "Swap a food", "Ask for a new\nmeal or day", "Download PDF or CSV", "Log weight", "Finish the week and\nrate it"]
+    left = ["Sign up / sign in\nwith email", "Enter profile and\npreferences", "Generate weekly plan", "View plan, nutrients\nand shopping list",
+            "Mark meals eaten\nor skipped", "Swap a food", "Ask for a new\nmeal or day", "Download PDF or CSV", "Log weight", "Finish the week and\nrate it"]
     ys = [6.4 - i * 0.67 for i in range(len(left))]
     for y, t in zip(ys, left):
         uc(3.2, y, t)
@@ -159,11 +159,11 @@ def dfd():
     store(7.4, 3.2, "D3", "foods_clean.csv,\nembeddings.npy")
     store(7.4, 0.75, "D4", "swaps, choices,\nweights, surveys")
     box(ax, 7.6, 2.05, 1.75, 0.6, "USDA SR Legacy\n(cleaned once)", fill=GREY, size=8)
-    arrow(ax, (1.15, 3.55), (2.15, 5.55), "name, PIN,\nprofile", offset=(-0.12, 0.2))
+    arrow(ax, (1.15, 3.55), (2.15, 5.55), "email, password,\nprofile", offset=(-0.12, 0.2))
     arrow(ax, (3.1, 5.27), (3.1, 4.68), "profile")
     arrow(ax, (1.15, 3.2), (2.08, 2.75), "typed text", offset=(0, 0.12))
     arrow(ax, (1.15, 3.0), (2.25, 1.2), "ticks, swaps,\nweights", offset=(-0.12, -0.15))
-    arrow(ax, (4.1, 5.75), (7.4, 5.75), "profile, PIN hash", offset=(0, 0.13), both=True)
+    arrow(ax, (4.1, 5.75), (7.4, 5.75), "profile, account id", offset=(0, 0.13), both=True)
     arrow(ax, (4.03, 4.1), (4.95, 3.75), "targets", offset=(-0.05, 0.14))
     arrow(ax, (4.1, 2.75), (4.9, 3.15), "allow / avoid /\nprefer", offset=(0.05, -0.27))
     arrow(ax, (8.47, 2.65), (8.47, 3.2), dashed=True)
@@ -181,7 +181,7 @@ def dfd():
 
 def erd():
     tables = {
-        "users": (0.1, 3.25, ["PK id", "name (unique)", "age, sex", "weight_kg, height_cm", "activity_level, goal", "preferences_text", "meals_per_day", "health_modes", "egyptian_dishes", "pin_hash, pin_salt", "failed_logins, locked_until"]),
+        "users": (0.1, 3.25, ["PK id", "name, email (unique)", "auth_id (Supabase)", "age, sex", "weight_kg, height_cm", "activity_level, goal", "preferences_text", "meals_per_day, health_modes", "egyptian_dishes, allergies", "failed_logins, locked_until", "session_version"]),
         "weights": (0.1, 0.55, ["PK id", "FK user_id", "day (unique per user)", "weight_kg"]),
         "plans": (3.55, 3.7, ["PK id", "FK user_id", "week_number, seed", "targets_json", "prefs_json", "taste_vector", "finished"]),
         "plan_items": (7.0, 4.15, ["PK id", "FK plan_id", "day_index, day, slot", "fdc_id, name, grams", "calories, protein_g", "carbs_g, fat_g", "eaten"]),
@@ -239,8 +239,8 @@ def architecture():
     box(ax, 2.5, 0.9, 2.15, 0.62, "all-MiniLM-L6-v2\nfood vectors", size=8.1, fill=GREEN)
     box(ax, 0.2, 0.15, 4.45, 0.62, "foods_clean.csv, embeddings.npy, dish_ingredients.csv", size=8.1, fill=GREY)
     box(ax, 4.95, 0.9, 2.1, 0.62, "SQLite file\n(running on a PC)", size=8.1, fill=AMBER)
-    box(ax, 7.1, 0.9, 2.1, 0.62, "Neon Postgres\n(hosted site)", size=8.1, fill=AMBER)
-    ax.text(7.08, 0.42, "Same queries: db.py chooses by\nthe DATABASE_URL setting", fontsize=8, color=MUTED, ha="center", va="center", linespacing=1.2)
+    box(ax, 7.1, 0.9, 2.1, 0.62, "Supabase Postgres\n+ Supabase Auth", size=8.1, fill=AMBER)
+    ax.text(7.08, 0.42, "Same queries: db.py chooses by\nthe SUPABASE_DB_URL setting", fontsize=8, color=MUTED, ha="center", va="center", linespacing=1.2)
     arrow(ax, (4.7, 5.25), (4.7, 4.72), both=True)
     arrow(ax, (4.7, 4.1), (4.7, 3.53))
     arrow(ax, (2.42, 2.05), (2.42, 1.52))

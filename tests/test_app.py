@@ -198,9 +198,36 @@ def test_session_token(temp_db, week):
     uid = new_user(week[0])
     token = db.session_token(uid)
     assert db.check_token(uid, token) and not db.check_token(uid, "0" * 32) and not db.check_token(uid, "")
+    expires, _, signature = token.partition(".")
+    assert not db.check_token(uid, f"{int(expires) + 999}.{signature}")  # a later expiry can't be written in
+    assert not db.check_token(uid, token, now=int(expires) + 1)    # links expire after SESSION_DAYS
     with db.connect() as con:                                       # a new password ends old sign-in links
         con.execute("UPDATE users SET password_hash = 'other' WHERE id = ?", (uid,))
     assert not db.check_token(uid, token)
+
+
+def test_signing_out_ends_old_links(temp_db, week):
+    uid = new_user(week[0])
+    token = db.session_token(uid)
+    db.end_sessions(uid)
+    assert not db.check_token(uid, token)                           # the old address opens nothing any more
+    assert db.check_token(uid, db.session_token(uid))               # signing in again works
+
+
+def test_app_sign_out_ends_the_link(temp_db):
+    from streamlit.testing.v1 import AppTest
+    uid = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"))
+    token = db.session_token(uid)
+    at = AppTest.from_file("../app.py", default_timeout=120)
+    at.query_params.update(user=str(uid), t=token)
+    at.run()
+    assert any("Signed in as **Nour**" in m.value for m in at.markdown)
+    button(at, "Sign out").click().run()
+    assert not at.exception
+    again = AppTest.from_file("../app.py", default_timeout=120)
+    again.query_params.update(user=str(uid), t=token)
+    again.run()
+    assert not any("Signed in as" in m.value for m in again.markdown)
 
 
 def test_migration_adds_pin_columns(tmp_path, monkeypatch):
@@ -447,3 +474,31 @@ def test_old_account_with_no_allergies_keeps_its_plan(temp_db, week):
     assert not at.exception
     assert db.get_user(uid)["allergies"] == ""
     assert db.latest_plan(uid)["week_number"] == 1
+
+
+# --- eaten / skipped answers ----------------------------------------------------------------------------------------
+def test_app_eaten_skipped_and_unanswered_meals(temp_db, week):
+    from streamlit.testing.v1 import AppTest
+    user, plan, targets, prefs = week
+    uid = new_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs)
+    at = AppTest.from_file("../app.py", default_timeout=180)
+    at.query_params.update(user=str(uid), t=db.session_token(uid))
+    at.run()
+    eaten = next(c for c in at.checkbox if c.key == f"eat_{pid}_0_breakfast")
+    skipped = next(c for c in at.checkbox if c.key == f"skip_{pid}_0_lunch")
+    eaten.check().run()
+    skipped.check().run()
+    assert not at.exception
+    meals = db.plan_items(pid).groupby(["day_index", "slot"])["eaten"].max()
+    assert meals[(0, "breakfast")] == 1 and meals[(0, "lunch")] == 0 and meals.isna().sum() == len(meals) - 2
+    next(c for c in at.checkbox if c.key == f"eat_{pid}_0_lunch").check().run()  # Eaten replaces Skipped
+    assert db.plan_items(pid).query("day_index == 0 and slot == 'lunch'")["eaten"].eq(1).all()
+    assert not next(c for c in at.checkbox if c.key == f"skip_{pid}_0_lunch").value
+    at.session_state["goto"] = "Progress"
+    at.run()
+    at.radio(key=f"unanswered_{pid}").set_value(True).run()         # count the meals with no answer as skipped
+    button(at, "Finish week and plan next week").click().run()
+    assert not at.exception
+    assert db.plan_items(pid)["eaten"].notna().all()
+    assert db.latest_plan(uid)["week_number"] == 2

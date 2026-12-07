@@ -27,7 +27,7 @@ macro targets, and learns from the meals the user actually eats.
 |---|---|
 | Name, email + password (private sign-in, Supabase Auth on the live site), age, biological sex, weight, height, activity level (1-3), goal, meals per day (3-5), optional diet mode (diabetes-friendly, low-salt) | Daily calorie target and macro split (g), plus fiber, sugars, saturated fat, sodium, potassium, calcium and iron |
 | Free-text preferences and allergies | 7-day plan with 3, 4 or 5 meals a day and gram portions, incl. 20 Egyptian dishes (koshari, ful, molokhia...) |
-| "Eaten" tick under every meal | Next week's plan adapted to what was eaten and skipped |
+| "Eaten" and "Skipped" under every meal | Next week's plan adapted to what was eaten and skipped |
 | "Log weight" (Progress page) | Weight chart vs the plan's expected trend, pace per week, targets that follow your weight |
 | "Download plan (PDF)" (Plan page) | Printable week: every day with tick boxes, plus the shopping list |
 | "New meal" / "New version of this day" | A different meal or day shown next to the current one; you keep the one you prefer and next week learns from it |
@@ -89,7 +89,7 @@ The port is bound to `127.0.0.1`, so only this PC can reach the app.
 ## Tests and evaluation
 
 ```bash
-python -m pytest tests -q     # 307 tests (~7 min)
+python -m pytest tests -q     # 317 tests (~7 min)
 python -m src.evaluate        # writes data/evaluation/results.md (~10-15 min)
 python -m src.simulate        # feedback-loop experiment only
 python -m src.heldout         # held-out sentences only
@@ -103,14 +103,15 @@ See [data/evaluation/results.md](data/evaluation/results.md) for the numbers use
    `data/evaluation/heldout_sentences.xlsx` to 5-10 people who did not build the app. They write how they would
    describe their likes, dislikes and allergies, and what the app should understand (Instructions tab). Put the
    filled sheets' rows into that one file in `data/evaluation/` (keep the header), then run `python -m src.evaluate`.
-2. **One-week pilot (the app).** Each tester makes a profile (email + password), follows the plan for a week, ticks the
-   meals they eat, opens **"Rate this week"** in the "Finish the week" section of the Progress page, then presses
+2. **One-week pilot (the app).** Each tester makes a profile (email + password) on the live site, follows the plan for a
+   week, marks each meal Eaten or Skipped, opens **"Rate this week"** in the "Finish the week" section of the Progress page, then presses
    **Finish week**.
    A second week shows whether the plan learned. `python -m src.evaluate` then reports meals eaten per week, swaps,
    New meal / New day choices, weight entries and the ratings - aggregated, without names (comments go to
    `pilot_comments.csv` without names).
-3. Tell testers the app is for education only, ask for their OK to use their anonymous answers in the report, and
-   run it on one PC (or the local Docker app) so everyone's data is in the same `data/app.db`.
+3. Tell testers the app is for education only and ask for their OK to use their anonymous answers in the report. The
+   message to send (English and Arabic) is in `data/evaluation/pilot_message.md`. To read the results from the live site:
+   `$env:SUPABASE_DB_URL = "<connection string>"; python -m src.evaluate --pilot` (aggregated, no names).
 
 ## Host on Vercel with Supabase
 
@@ -141,8 +142,9 @@ PC and the tests work offline.
 
 Notes:
 - Vercel's free plan closes the live connection after 5 minutes and stops idle servers. The page reconnects and stays
-  signed in, but it can take about 20 seconds when a new server has to start, and a half-filled form is lost.
-- A free Supabase project is paused after 7 days without activity. Press **Restore** in the Supabase dashboard
+  signed in, but it can take 30 to 45 seconds when a new server has to start, and a half-filled form is lost.
+- A free Supabase project is paused after 7 days without activity. The GitHub workflow `.github/workflows/keep-alive.yml`
+  reads the database twice a week to prevent that (add the repository secret `SUPABASE_DB_URL` once). If it was paused anyway, press **Restore** in the Supabase dashboard
   before a demo if the site can't reach its database.
 - "Delete my account" removes the profile, its data and the Supabase Auth account together.
 - Each deploy stores about 1 GB on Vercel (images and functions, 10 GB free each). Pushes that only change the report,

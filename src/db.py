@@ -21,6 +21,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS users (
     locked_until TEXT,
     consented_at TEXT,           -- when the person agreed to their data being stored; NULL = must be asked
     allergies TEXT,              -- ticked allergen groups, "milk|peanut"; "" = none; NULL = must be asked
+    session_version INTEGER NOT NULL DEFAULT 0,  -- raised at sign-out: every sign-in link made before stops working
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -136,11 +138,15 @@ MIGRATIONS = {"users": {"meals_per_day": "INTEGER NOT NULL DEFAULT 4", "health_m
                         "egyptian_dishes": "TEXT NOT NULL DEFAULT 'sometimes'", "pin_hash": "TEXT", "pin_salt": "TEXT", "failed_logins": "INTEGER NOT NULL DEFAULT 0",
                         "locked_until": "TEXT", "consented_at": "TEXT",
                         "allergies": "TEXT", "email": "TEXT", "auth_id": "TEXT", "password_hash": "TEXT",
-                        "password_salt": "TEXT"}}
+                        "password_salt": "TEXT", "session_version": "INTEGER NOT NULL DEFAULT 0"}}
 TABLES = ["users", "plans", "plan_items", "swaps", "choices", "weights", "surveys"]
 # Made after the columns exist (an older database gets them from MIGRATIONS first). Emails are stored in lower case.
 INDEXES = ["CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)",
-           "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth ON users (auth_id)"]
+           "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth ON users (auth_id)",
+           # foreign keys, for looking up a person's plans and for deleting an account quickly
+           "CREATE INDEX IF NOT EXISTS idx_plans_user ON plans (user_id)",
+           "CREATE INDEX IF NOT EXISTS idx_swaps_plan ON swaps (plan_id)",
+           "CREATE INDEX IF NOT EXISTS idx_choices_plan ON choices (plan_id)"]
 
 PIN_RE = re.compile(r"^\d{4,8}$")    # older profiles signed in with a 4 to 8 digit PIN
 HASH_ITERATIONS = 200_000  # PBKDF2 rounds: slow to brute-force a stolen database
@@ -488,21 +494,46 @@ def _secret():
     return bytes.fromhex(path.read_text(encoding="utf-8").strip())
 
 
-def session_token(user_id):
-    """Signature put in the page URL so a reload keeps you signed in, so nobody can open a profile by just typing
-    ?user=ID. It depends on the account's sign-in details (password hash, Supabase user id or an older profile's PIN),
-    so new sign-in details end old links. None for a profile nobody can sign in to."""
+SESSION_DAYS = 30  # a sign-in link stops working after this many days
+
+
+def _session_row(user_id):
     with connect() as con:
-        row = con.execute("SELECT email, auth_id, password_hash, pin_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = con.execute("SELECT email, auth_id, password_hash, pin_hash, session_version FROM users WHERE id = ?",
+                          (user_id,)).fetchone()
     stamp = row and (row["password_hash"] or row["auth_id"] or row["pin_hash"])
-    if not stamp:
+    return (row, stamp) if stamp else (None, None)
+
+
+def _sign(user_id, row, stamp, expires):
+    message = f"{user_id}:{row['email']}:{stamp}:{row['session_version']}:{expires}"
+    return hmac.new(_secret(), message.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def session_token(user_id, now=None):
+    """Signed value put in the page URL (t=expiry.signature) so a reload keeps you signed in, so nobody can open a
+    profile by just typing ?user=ID. It depends on the account's sign-in details (new ones end old links), on its
+    session version (signing out ends every link) and on an expiry date (SESSION_DAYS). None for a profile nobody can
+    sign in to."""
+    row, stamp = _session_row(user_id)
+    if row is None:
         return None
-    return hmac.new(_secret(), f"{user_id}:{row['email']}:{stamp}".encode(), hashlib.sha256).hexdigest()[:32]
+    expires = int((now or time.time()) + SESSION_DAYS * 86400)
+    return f"{expires}.{_sign(user_id, row, stamp, expires)}"
 
 
-def check_token(user_id, token):
-    expected = session_token(user_id)
-    return bool(expected and token and hmac.compare_digest(expected, token))
+def check_token(user_id, token, now=None):
+    expires, _, signature = str(token or "").partition(".")
+    if not expires.isdigit() or int(expires) < (now or time.time()):
+        return False
+    row, stamp = _session_row(user_id)
+    return bool(row is not None and signature and hmac.compare_digest(_sign(user_id, row, stamp, int(expires)), signature))
+
+
+def end_sessions(user_id):
+    """Sign out everywhere: every sign-in link made so far stops working."""
+    with connect() as con:
+        con.execute("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (user_id,))
 
 
 def list_users():
@@ -516,7 +547,8 @@ def get_user(user_id):
         row = con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     if not row:
         return None
-    hidden = ("password_hash", "password_salt", "pin_hash", "pin_salt", "failed_logins", "locked_until", "auth_id")
+    hidden = ("password_hash", "password_salt", "pin_hash", "pin_salt", "failed_logins", "locked_until", "auth_id",
+              "session_version")
     return {k: row[k] for k in row.keys() if k not in hidden}
 
 
@@ -578,6 +610,12 @@ def set_meal_eaten(plan_id, day_index, slot, eaten):
     with connect() as con:
         con.execute("UPDATE plan_items SET eaten = ? WHERE plan_id = ? AND day_index = ? AND slot = ?",
                     (value, plan_id, day_index, slot))
+
+
+def skip_unanswered(plan_id):
+    """At Finish week, if the person chooses so: every meal with no answer counts as skipped."""
+    with connect() as con:
+        con.execute("UPDATE plan_items SET eaten = 0 WHERE plan_id = ? AND eaten IS NULL", (plan_id,))
 
 
 def replace_item(item_id, item):
@@ -645,7 +683,7 @@ def log_weight(user_id, weight_kg, day=None):
         raise ValueError(f"Weight must be between {WEIGHT_LIMITS[0]} and {WEIGHT_LIMITS[1]} kg.")
     day = (day or datetime.now().date())
     day = day.isoformat() if hasattr(day, "isoformat") else str(day)
-    if day > datetime.now().date().isoformat():
+    if day > (datetime.now() + timedelta(days=1)).date().isoformat():  # +1 day: the visitor may be ahead of the server
         raise ValueError("The date can't be in the future.")
     with connect() as con:
         con.execute("INSERT INTO weights (user_id, day, weight_kg, created_at) VALUES (?, ?, ?, ?) "

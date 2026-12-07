@@ -77,7 +77,7 @@ def test_log_weight(temp_db):
     db.delete_weight(uid, date.today().isoformat())
     assert db.get_user(uid)["weight_kg"] == 81
     with pytest.raises(ValueError, match="future"):
-        db.log_weight(uid, 80, date.today() + timedelta(days=1))
+        db.log_weight(uid, 80, date.today() + timedelta(days=2))     # tomorrow is allowed: the user may be in a later time zone
     with pytest.raises(ValueError, match="between"):
         db.log_weight(uid, 5)
 

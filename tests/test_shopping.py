@@ -77,3 +77,14 @@ def test_real_week_plan(foods):
 @pytest.mark.parametrize("grams, text", [(3, "5 g"), (23, "25 g"), (174, "170 g"), (1240, "1.2 kg")])
 def test_format_amount(grams, text):
     assert format_amount(grams) == text
+
+
+def test_kinds_that_dont_matter_for_shopping_merge():
+    from src.shopping import shop_name
+    veg, fruit, fish = "Vegetables and Vegetable Products", "Fruits and Fruit Juices", "Finfish and Shellfish Products"
+    assert shop_name("Okra, frozen, cooked, boiled, drained, without salt", veg) == shop_name("Okra, cooked, boiled, drained, without salt", veg)
+    assert shop_name("Oranges, raw, california, valencias", fruit) == shop_name("Oranges, raw, all commercial varieties", fruit)
+    assert shop_name("Fish, sardine, Atlantic, canned in oil, drained solids with bone", fish) == \
+        shop_name("Fish, sardine, Pacific, canned in oil, drained solids with bone", fish)
+    assert shop_name("Milk, lowfat, fluid, 1% milkfat, with added vitamin A and vitamin D", "Dairy and Egg Products") == "Milk, lowfat"
+    assert shop_name("Carrots, canned, regular pack, drained solids", veg) != shop_name("Carrots, raw", veg)  # canned stays apart

@@ -17,7 +17,8 @@ At the end of a week, the eaten / not-eaten checkboxes drive two updates for nex
     serving, not oils / broth / spices): bamya is "bamya with rice" + beef + okra + rice. So skipping beef also
     pushes down the beef dishes, and skipping a dish counts against its ingredients' families.
 
-An unticked meal counts as skipped. Every food in a skipped meal is penalised (we don't know which item was
+Each meal is marked Eaten or Skipped in the app; a meal with no answer is left out of the learning (at Finish week
+the person can choose to count those as skipped). Every food in a skipped meal is penalised (we don't know which item was
 the problem); the taste vector spreads that signal to similar foods.
 
 A food the user swapped away ("Swap a food" in the app) is a clearer signal: it counts as skipped once, in the
@@ -62,23 +63,23 @@ def food_families(foods, recipes=None):
 
 
 def meal_status(items):
-    """One row per meal: eaten (True/False). Unanswered (NULL) counts as skipped."""
-    meals = items.groupby(["day_index", "slot"])["eaten"].max().fillna(0).astype(bool)
+    """One row per meal: eaten = 1 (eaten), 0 (skipped) or NaN (no answer)."""
+    meals = items.groupby(["day_index", "slot"])["eaten"].max()
     return meals.rename("eaten").reset_index()
 
 
 def acceptance_rate(items):
-    """Share of the week's meals that were eaten."""
+    """Share of the week's meals that were eaten (a meal with no answer was not eaten)."""
     meals = meal_status(items)
-    return float(meals["eaten"].mean()) if len(meals) else 0.0
+    return float(meals["eaten"].fillna(0).astype(bool).mean()) if len(meals) else 0.0
 
 
 def split_foods(items):
-    """fdc_ids of foods in eaten meals and in skipped meals (one entry per meal).
+    """fdc_ids of foods in eaten meals and in skipped meals (one entry per meal). Meals with no answer are left out.
     Cooking fat is left out: it is in almost every lunch and dinner, so it says nothing about taste."""
     status = items.merge(meal_status(items), on=["day_index", "slot"], suffixes=("_raw", ""))
     status = status[~status["name"].str.contains(NEUTRAL_RE, regex=True)]
-    return status.loc[status["eaten"], "fdc_id"].tolist(), status.loc[~status["eaten"], "fdc_id"].tolist()
+    return status.loc[status["eaten"] == 1, "fdc_id"].tolist(), status.loc[status["eaten"] == 0, "fdc_id"].tolist()
 
 
 def update_taste(old, embeddings, eaten_ids, skipped_ids, alpha=ALPHA, beta=BETA):
@@ -164,12 +165,13 @@ def week_summary(items, top=5, swaps=None, choices=None):
     swaps / choices: that week's rows of db.user_swaps / db.user_choices."""
     eaten, skipped = split_foods(items)
     names = dict(zip(items["fdc_id"], items["name"]))
-    count = lambda ids: pd.Series(ids, dtype="int64").value_counts().head(top)
+    # Counted by name: two USDA entries can share one (e.g. two grilled chicken breasts), and should be one line.
+    count = lambda ids: pd.Series([names[i] for i in ids], dtype="object").value_counts().head(top)
     swapped = [] if swaps is None or swaps.empty else swaps["old_name"].value_counts().head(top).items()
     return {
         "acceptance": acceptance_rate(items),
-        "most_skipped": [(names[i], int(n)) for i, n in count(skipped).items()],
-        "most_eaten": [(names[i], int(n)) for i, n in count(eaten).items()],
+        "most_skipped": [(name, int(n)) for name, n in count(skipped).items()],
+        "most_eaten": [(name, int(n)) for name, n in count(eaten).items()],
         "swapped_away": [(name, int(n)) for name, n in swapped],
         "not_chosen": _choice_names(choices, "rejected", top),
         "chosen": _choice_names(choices, "chosen", top),

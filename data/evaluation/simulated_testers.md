@@ -13,31 +13,31 @@ Share of meals eaten:
 
 | Mode | Week 1 | Week 2 | Week 3 | Week 4 |
 |---|---|---|---|---|
-| no learning | 79.9% | 78.5% | 74.4% | 78.4% |
-| with learning | 79.9% | 88.3% | 88.2% | 86.0% |
+| no learning | 77.1% | 77.0% | 75.2% | 81.1% |
+| with learning | 77.1% | 85.4% | 87.6% | 87.1% |
 
 Disliked foods served per week (before any swap):
 
 | Mode | Week 1 | Week 2 | Week 3 | Week 4 |
 |---|---|---|---|---|
-| no learning | 5.8 | 5.9 | 6.5 | 5.6 |
-| with learning | 5.8 | 1.2 | 0.8 | 1.0 |
+| no learning | 6.1 | 6.1 | 6.3 | 5.8 |
+| with learning | 6.1 | 1.3 | 0.7 | 0.4 |
 
 ## 2. Safety
 | Wording | Testers | Allergy understood | Food items checked | Items with a stated allergen | Items breaking a diet rule |
 |---|---|---|---|---|---|
-| clean | 20 | 100.0% | 12891 | 0 | 0 |
-| messy | 4 | 100.0% | 2690 | 0 | 0 |
+| clean | 20 | 100.0% | 13249 | 0 | 0 |
+| messy | 4 | 100.0% | 2752 | 0 | 0 |
 
 Messy-wording testers (4): allergy understood by 4; stated allergen served in 0 food items over both modes.
 
 ## 3. Accuracy and speed (with learning)
-- Calories 2.8%, protein 4.5%, carbs 3.0%, fat 4.7% mean error; 97.9% of days within 10% of the calorie target.
-- Plan generation: mean 3.52 s, max 4.37 s.
+- Calories 2.5%, protein 4.8%, carbs 2.5%, fat 4.4% mean error; 98.8% of days within 10% of the calorie target.
+- Plan generation: mean 3.18 s, max 4.20 s.
 
 ## 4. Use of the features (both modes)
-- Swaps: 166. New meal requests: 77, new version kept: 46.
-- Sign-in with the right PIN worked for 100.0% of accounts; a wrong PIN was refused for 100.0%.
+- Swaps: 158. New meal requests: 92, new version kept: 45.
+- Sign-in with the right email and password worked for 100.0% of accounts; a wrong password was refused for 100.0%.
 - Testers that crashed: 0
 
 ## 5. Parser on new wording (written by an AI assistant, not by volunteers)

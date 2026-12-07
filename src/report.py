@@ -189,7 +189,7 @@ def _shopping_page(pdf, items, foods):
         pdf.ln(3)
 
 
-def week_pdf(plan, items, user_name, foods=None, compress=True):
+def week_pdf(plan, items, user_name, foods=None, compress=True, printed=None):
     """PDF bytes for one saved week. plan: db.latest_plan(...) dict; items: db.plan_items(plan id).
     foods: the food table, needed for the shopping-list page (left out when None).
     compress=False keeps the text readable in the file (used by the tests)."""
@@ -208,7 +208,7 @@ def week_pdf(plan, items, user_name, foods=None, compress=True):
     pdf.set_x(pdf.l_margin + 5)
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(*MUTED)
-    pdf.cell(0, 6, latin1(f"Week {plan['week_number']} meal plan for {user_name} · printed {date.today():%d %b %Y}"),
+    pdf.cell(0, 6, latin1(f"Week {plan['week_number']} meal plan for {user_name} · printed {(printed or date.today()):%d %b %Y}"),
              new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.ln(6)
 

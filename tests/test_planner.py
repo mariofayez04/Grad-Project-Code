@@ -233,3 +233,49 @@ def test_no_tiny_sides(foods, emb):
     items = generate_week_plan(UserProfile("Omar", 35, "male", 80, 178, 2, "maintain"), foods, emb, seed=2)[0].to_dataframe()
     roles = items["fdc_id"].map(foods.set_index("fdc_id")["meal_role"])
     assert (items.loc[~roles.isin(["fat", "dairy", "legume"]), "grams"] >= MIN_SIDE_GRAMS).all()
+
+
+def test_meal_rules_from_the_review(foods):
+    """Deli meats and odd pasta/rice kinds are left out, bean dishes get no meat or fish side, and portions in swaps
+    follow the person's own limit."""
+    from src.planner import MAIN_CARB, SIDE_PROTEIN, combo_allowed, component_foods, portion_scale
+    proteins = component_foods(foods, SIDE_PROTEIN)["description"]
+    assert not proteins.str.contains("mesquite|sliced|fat-free", case=False).any()
+    carbs = component_foods(foods, MAIN_CARB)["description"]
+    assert not carbs.str.contains("glutinous|protein-fortified|vegetable", case=False).any()
+    koshari = "Koshari, rice, lentils and pasta with spicy tomato sauce"
+    assert not combo_allowed([(koshari, "dish"), ("Fish, tilapia, cooked, dry heat", "protein")], "lunch")
+    assert combo_allowed([(koshari, "dish"), ("Egg, whole, cooked, hard-boiled", "protein")], "lunch")
+    assert portion_scale(1800) == 1.0 and portion_scale(3000) == 1.25 and portion_scale(5000) == 1.35
+
+
+def test_swap_portions_follow_the_persons_limit(foods, emb):
+    from src.planner import MAIN_CARB, grams_bounds, swap_options
+    allowed, _ = apply_to_foods(foods, parse_preferences(""))
+    rice = int(foods.loc[foods["description"].str.startswith("Rice, white, long-grain, regular, enriched, cooked"), "fdc_id"].iloc[0])
+    for kcal in (1800, 4000):
+        opts = swap_options(rice, "lunch", 600.0, allowed, emb, daily_kcal=kcal)
+        scale = min(max(kcal / 2400, 1.0), 1.35)
+        for o in opts:
+            row = foods.set_index("fdc_id").loc[o.fdc_id]
+            assert o.grams <= grams_bounds(row["description"], row["meal_role"], MAIN_CARB)[1] * scale + 1e-9
+
+
+def test_a_dish_rarely_repeats_in_a_week(foods):
+    plan, _, _ = generate_week_plan(UserProfile("D", 30, "male", 80, 180, 2, "maintain", egyptian_dishes="often"),
+                                    foods=foods, seed=3)
+    df = plan.to_dataframe()
+    dishes = df[df["fdc_id"] >= 9_000_001].groupby(["day_index", "slot"])["name"].first()
+    assert dishes.value_counts().max() <= 2
+
+
+def test_skipped_foods_get_no_nutrient_bonus(foods, emb):
+    """Calcium-rich dairy the person keeps skipping must not be pulled back in by the calcium bonus."""
+    p = UserProfile(name="T", age=30, sex="female", weight_kg=60, height_cm=165, activity_level=2, goal="maintain")
+    targets = calculate_targets(p)
+    allowed, _ = apply_to_foods(foods, parse_preferences(""))
+    dairy = allowed.loc[allowed["food_category"].str.contains("Dairy", na=False), "fdc_id"].tolist()
+    plain = MealPlanner(allowed, emb, None, None, 3, nutrition=targets)
+    skipped = MealPlanner(allowed, emb, None, {f: 0.8 for f in dairy}, 3, nutrition=targets)
+    count = lambda pl: pl.plan_week(targets).to_dataframe()["fdc_id"].isin(dairy).sum()
+    assert count(skipped) < count(plain) / 3

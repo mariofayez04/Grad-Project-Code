@@ -54,7 +54,13 @@ SHOP_NAMES = {"Broadbeans": "Fava beans (ful)", "Spices, cumin seed": "Cumin", "
               "Tomato products, canned": "Tomato sauce / puree (canned)", "Sugars, granulated": "Sugar",
               "Bread, pita": "Baladi / pita bread", "Squash, summer": "Zucchini", "Pasta, without added salt": "Pasta",
               "Lemon juice": "Lemons (for juice)", "Tomatoes, red": "Tomatoes", "Peppers, sweet": "Green peppers",
-              "Cucumber, with peel": "Cucumber", "Potatoes, flesh": "Potatoes"}
+              "Cucumber, with peel": "Cucumber", "Potatoes, flesh": "Potatoes", "Milk, 1% fat": "Milk, lowfat",
+              "Milk, lowfat, fluid": "Milk, lowfat"}
+# Kinds that don't matter when shopping ("Okra" and "Okra, frozen", Atlantic and Pacific sardines): merged into one line.
+VARIETY_RE = re.compile(r"^(frozen|unprepared|all commercial varieties|california|florida|navels?|valencias?|atlantic|pacific|"
+                        r"common|golden delicious|red delicious|gala|fuji|granny smith|peeled|with peel|unpeeled|"
+                        r"pink and red|white and pink|mixed species)$", re.I)
+VARIETY_CATEGORIES = {"Fruits and Fruit Juices", "Vegetables and Vegetable Products", "Finfish and Shellfish Products"}
 
 # Words that describe the plate, not the thing to buy ("Asparagus, cooked, boiled" -> "Asparagus").
 PLATE_WORDS_RE = re.compile(COOKED_RE.pattern[:-3] + r"|raw|toasted|drained|as purchased|retail parts|from whole bird|"
@@ -70,6 +76,8 @@ def shop_name(description, category):
         return "Cooking oil"
     parts = [p.strip() for p in embed_text(description).split(",")]
     parts = [parts[0]] + [p.lower() for p in parts[1:] if p and not PLATE_WORDS_RE.search(p)]  # "Swiss" = "swiss"
+    if category in VARIETY_CATEGORIES:
+        parts = [parts[0]] + [p for p in parts[1:] if not VARIETY_RE.match(p)]
     name = " ".join(", ".join(parts[:3 if category in MEAT_CATEGORIES else 2]).split())  # also "Coriander  leaves"
     return SHOP_NAMES.get(name, name)
 

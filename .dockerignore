@@ -8,3 +8,7 @@ data/secret.key
 data/raw/
 notebooks/
 tests/
+report/
+data/evaluation/
+data/preview.db
+~$*

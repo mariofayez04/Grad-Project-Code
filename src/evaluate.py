@@ -14,6 +14,7 @@
  12. Real-user pilot      - what real use of the app shows (data/app.db): meals eaten, swaps, choices, ratings
 
 Run:  python -m src.evaluate            (about 10-15 minutes)
+      python -m src.evaluate --pilot    (section 12 only; with SUPABASE_DB_URL set it reads the live site)
 Writes data/evaluation/results.md plus CSV files.
 """
 import time
@@ -217,7 +218,8 @@ def eval_heldout():
 
 # 12 --------------------------------------------------------------------------------------------------------
 def eval_pilot(out=None):
-    """Real use of the app (data/app.db), aggregated - no names or profiles in the report.
+    """Real use of the app (data/app.db, or the live Supabase database when SUPABASE_DB_URL is set), aggregated -
+    no names or profiles in the report.
     out: folder for pilot_comments.csv (default data/evaluation)."""
     from src import db
     from src.feedback import meal_status
@@ -225,7 +227,7 @@ def eval_pilot(out=None):
     items, surveys = data["items"], data["surveys"]
     weeks = []
     for (uid, week), g in items.groupby(["user_id", "week_number"]):
-        weeks.append({"user": uid, "week": week, "eaten": meal_status(g)["eaten"].mean()})
+        weeks.append({"user": uid, "week": week, "eaten": meal_status(g)["eaten"].fillna(0).eq(1).mean()})  # no answer = not eaten
     weeks = pd.DataFrame(weeks, columns=["user", "week", "eaten"])
     if not surveys.empty:
         surveys[surveys["comment"].str.strip().astype(bool)][["week_number", "comment"]].to_csv(
@@ -234,6 +236,31 @@ def eval_pilot(out=None):
 
 
 # report ------------------------------------------------------------------------------------------------------
+def pilot_markdown(pilot, pilot_weeks):
+    """Section 12 text: real use of the app, aggregated and without names."""
+    if pilot_weeks.empty:
+        pilot_text = (f"No finished weeks yet ({pilot['users']} profiles, {pilot['plans']} plans in the database). Ask testers "
+                      "to use the app for a week, tick what they eat, rate the week and press \"Finish week\".")
+    else:
+        by_week = pilot_weeks.groupby("week")["eaten"].agg(["mean", "size"]).reset_index()
+        sv = pilot["surveys"]
+        pilot_text = (f"- Profiles: {pilot['users']}, plans made: {pilot['plans']}, finished weeks: {len(pilot_weeks)} "
+                      f"(by {pilot_weeks['user'].nunique()} " + ("person" if pilot_weeks['user'].nunique() == 1 else "people") + ")\n"
+                      f"- Meals ticked as eaten, by week of use:\n\n"
+                      + md_table(pd.DataFrame({"Week of use": by_week["week"], "People": by_week["size"],
+                                               "Meals eaten": by_week["mean"].map(pct)}))
+                      + f"\n\n- Swaps per plan: {pilot['swaps']['n'].sum() / max(pilot['plans'], 1):.1f}; "
+                      f"New meal / day choices: {len(pilot['choices'])} "
+                      f"({pct((pilot['choices']['kept'] == 'new').mean()) if len(pilot['choices']) else '-'} kept the new one)\n"
+                      f"- People who logged their weight 2+ times: {(pilot['weights']['n'] >= 2).sum()}\n"
+                      + (f"- Ratings ({len(sv)} weeks rated, 1-5): liked the meals **{sv['liked'].mean():.1f}**, realistic "
+                         f"portions **{sv['portions'].mean():.1f}**, easy to follow **{sv['easy'].mean():.1f}**; would keep "
+                         f"using it: " + ", ".join(f"{k} {pct(v)}" for k, v in sv['would_use'].value_counts(normalize=True).items())
+                         + f"\n- Comments: {int(sv['comment'].str.strip().astype(bool).sum())} (in `pilot_comments.csv`, without names)"
+                         if len(sv) else "- No ratings yet."))
+    return pilot_text
+
+
 def pct(x):
     return f"{100 * x:.1f}%"
 
@@ -247,6 +274,10 @@ def md_table(df):
 
 def main():
     warnings.filterwarnings("ignore")
+    import sys
+    if "--pilot" in sys.argv:  # only section 12, e.g. from the live site: $env:SUPABASE_DB_URL = "..."; python -m src.evaluate --pilot
+        print(pilot_markdown(*eval_pilot()))
+        return
     OUT.mkdir(parents=True, exist_ok=True)
     foods = pd.read_csv(FOODS_CLEAN)
     emb = FoodEmbeddings(foods)
@@ -339,27 +370,7 @@ def main():
                      "`python -m src.heldout --template`) to 5-10 people who did not build the app, put the filled sheet "
                      "back in `data/evaluation/`, and run this script again.")
     # 12: pilot
-    if pilot_weeks.empty:
-        pilot_text = (f"No finished weeks yet ({pilot['users']} profiles, {pilot['plans']} plans in the database). Ask testers "
-                      "to use the app for a week, tick what they eat, rate the week and press \"Finish week\".")
-    else:
-        by_week = pilot_weeks.groupby("week")["eaten"].agg(["mean", "size"]).reset_index()
-        sv = pilot["surveys"]
-        pilot_text = (f"- Profiles: {pilot['users']}, plans made: {pilot['plans']}, finished weeks: {len(pilot_weeks)} "
-                      f"(by {pilot_weeks['user'].nunique()} " + ("person" if pilot_weeks['user'].nunique() == 1 else "people") + ")\n"
-                      f"- Meals ticked as eaten, by week of use:\n\n"
-                      + md_table(pd.DataFrame({"Week of use": by_week["week"], "People": by_week["size"],
-                                               "Meals eaten": by_week["mean"].map(pct)}))
-                      + f"\n\n- Swaps per plan: {pilot['swaps']['n'].sum() / max(pilot['plans'], 1):.1f}; "
-                      f"New meal / day choices: {len(pilot['choices'])} "
-                      f"({pct((pilot['choices']['kept'] == 'new').mean()) if len(pilot['choices']) else '-'} kept the new one)\n"
-                      f"- People who logged their weight 2+ times: {(pilot['weights']['n'] >= 2).sum()}\n"
-                      + (f"- Ratings ({len(sv)} weeks rated, 1-5): liked the meals **{sv['liked'].mean():.1f}**, realistic "
-                         f"portions **{sv['portions'].mean():.1f}**, easy to follow **{sv['easy'].mean():.1f}**; would keep "
-                         f"using it: " + ", ".join(f"{k} {pct(v)}" for k, v in sv['would_use'].value_counts(normalize=True).items())
-                         + f"\n- Comments: {int(sv['comment'].str.strip().astype(bool).sum())} (in `pilot_comments.csv`, without names)"
-                         if len(sv) else "- No ratings yet."))
-
+    pilot_text = pilot_markdown(pilot, pilot_weeks)
     report = f"""# Evaluation results
 
 Generated by `python -m src.evaluate`. Food table: {len(foods):,} foods from USDA SR Legacy, incl. {int((foods['meal_role'] == 'dish').sum())} Egyptian dishes built from USDA ingredients.

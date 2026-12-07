@@ -1,0 +1,35 @@
+# Keeps the free Supabase project from pausing (it pauses after 7 days without activity) and wakes the live site.
+# Needs one repository secret, SUPABASE_DB_URL (the same connection string as in Vercel):
+# GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret.
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: "17 6 * * 1,4"   # Monday and Thursday, 06:17 UTC
+  workflow_dispatch:          # or run it by hand from the Actions tab
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Touch the database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then echo "Add the SUPABASE_DB_URL secret first."; exit 1; fi
+          pip install --quiet "psycopg[binary]==3.3.6"
+          python - <<'PY'
+          import os
+          from urllib.parse import quote, unquote
+          import psycopg
+          url = os.environ["SUPABASE_DB_URL"].strip().strip("\"'")
+          scheme, _, rest = url.partition("://")
+          at = rest.rfind("@")
+          user, _, password = rest[:at].partition(":")
+          password = unquote(password)
+          if len(password) > 2 and password[0] == "[" and password[-1] == "]":
+              password = password[1:-1]
+          with psycopg.connect(f"{scheme}://{user}:{quote(password, safe='')}@{rest[at + 1:]}", prepare_threshold=None) as con:
+              con.execute("SELECT count(*) FROM users").fetchone()
+              print("Supabase answered")
+          PY
+      - name: Wake the live site
+        run: curl -s -o /dev/null -w "site answered %{http_code}\n" https://grad-project-code.vercel.app/ || true

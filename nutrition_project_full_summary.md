@@ -971,3 +971,30 @@ Done through the Claude extension in the user's Chrome, with the user's OK for e
 - That line showed the cause: `password: 18 characters; the password contains [ or ]`. The square brackets of Supabase's `[YOUR-PASSWORD]` were still around the password in Vercel (at one point the check command itself had also been pasted there). `db._encode_password` now removes one pair of brackets wrapped around the whole password (commit `aa14e66`). One push wasn't picked up by Vercel at all; an empty commit (`b8954fb`) triggered the deploy.
 - **Live on Supabase (2026-12-06, 21:47 UTC):** the site shows the email + password sign-in, Supabase shows the app's connection, and every table has row level security. No accounts yet; the user signs up once to check the whole flow (Claude doesn't type passwords on the live site).
 - **Checked with a real sign-up (2026-12-06):** the user signed up on the live site. Supabase then held 1 Auth account and 1 app profile linked to it by `auth_id`, with no password stored by the app, consent and the allergy answer recorded, a 7-day plan (81 food items) and the first weight entry. Reading `users`, `plans`, `plan_items` or `weights` through Supabase's public web API with the public key still returns "permission denied".
+
+### 17.19 Bug fixes, add-ons and the Part B presentation (2026-12-07)
+
+After a full review (rated 8.5/10), every bug found was fixed and four add-ons were built.
+
+**Bugs fixed**
+- Sign-in links now expire after 30 days and are signed with a per-user `session_version`; **Sign out** raises it, so every saved link ends (`db.session_token`, `check_token`, `end_sessions`).
+- Dates follow the user's time zone (`local_now()` from the browser): the greeting, the weight date and the PDF date. Weight entries may be dated up to one day ahead (a later time zone).
+- Unmarked meals are no longer counted as skipped by default: feedback ignores them unless the user chooses "Count them as skipped" when finishing the week.
+- Swaps and searches are sized to the plan's own calorie target; the Nutrients page status follows the days on target; the profile save scrolls to the top; the greeting counts meals marked either way.
+- Planner: odd protein foods (deli, honey roasted, fat-free...) and odd carbs (protein-fortified, vegetable or spinach pasta, glutinous rice) left out; beans no longer paired with meat; a dish repeated in the week is penalised; liked dishes count more.
+- Shopping list merges varieties ("Oranges, Florida/navels/valencias" -> "Oranges") and the milk names.
+- Indexes on plans, swaps and choices; `.gitignore`/`.dockerignore` tidied.
+- Found while re-testing: the stronger calcium bonus brought back dairy that simulated testers kept skipping (dairy after learning 2 -> 4-6 a week). A food with a feedback penalty or a stated dislike now gets no nutrient bonus (nutrient penalties still count). Simulated testers with learning: disliked foods 6.1 -> 0.4 a week by week 4 (before this session 5.8 -> 1.0).
+- Accessibility: Streamlit's icon words ("autorenew", "swap_horiz") are hidden from screen readers (`ICON_A11Y_JS`).
+
+**Add-ons (1, 3, 4, 5)**
+1. Real-user pilot on the live site: `python -m src.evaluate --pilot` with `SUPABASE_DB_URL` set prints only the aggregated pilot section; pilot message and README updated.
+3. Calcium: its weight in the scoring raised to 2.2 (`nutrients.ENCOURAGE`): days on the calcium target 56.0% -> 89.3%, at a small cost in everyday foods (98.6% -> 97.4%) and macro error (4.9% -> 5.2%).
+4. **Skipped** button next to **Eaten** on every meal card.
+5. Cold starts: the start-up message says 30 to 45 seconds; `.github/workflows/keep-alive.yml` reads the database Monday and Thursday so the free Supabase project never pauses (needs the repository secret `SUPABASE_DB_URL`).
+
+**New numbers** (`data/evaluation/results.md`): calorie error 2.9%, 94.3% of days within 10%, 0 allergens in 1,711 items, 3.53 s per week, sodium days over limit 29.8% -> 0%, calcium 89.3% of days. Tests: 317 (all passing on SQLite and PostgreSQL).
+
+**Report**: numbers, Eaten/Skipped wording, sign-in link expiry and figures 1-1, 3-1, 3-2, 3-3, 4-1, 4-8, 4-9 and 5-1 updated; chapter word count unchanged.
+
+**Presentation** (`report/Presentation Mario Fayez Sobhy 23510186.pptx`, 17 slides with speaker notes, native charts) and the demo video script (`report/demo_script.md`) for TM471 Part B. The video must be recorded by the student in their own voice.

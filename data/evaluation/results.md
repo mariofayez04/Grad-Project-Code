@@ -8,24 +8,24 @@ Absolute % difference between each day's planned total and the user's target.
 
 | Macro | Mean error | Median error | 95th percentile | Days within ±10% |
 |---|---|---|---|---|
-| Calories | 3.1% | 2.0% | 10.2% | 94.3% |
-| Protein | 5.2% | 2.7% | 25.0% | 90.0% |
-| Carbs | 3.9% | 3.3% | 8.8% | 96.7% |
-| Fat | 4.8% | 4.5% | 9.6% | 96.2% |
+| Calories | 2.9% | 2.0% | 10.3% | 94.3% |
+| Protein | 6.0% | 4.5% | 22.6% | 88.1% |
+| Carbs | 3.8% | 3.1% | 8.6% | 97.6% |
+| Fat | 5.2% | 4.8% | 11.0% | 92.9% |
 
 By goal (mean % error):
 
 | Goal | Calories % | Protein % | Carbs % | Fat % |
 |---|---|---|---|---|
-| gain | 3.6 | 5.5 | 4.6 | 3.7 |
-| lose | 3.2 | 6.4 | 3.8 | 5.8 |
-| maintain | 2.4 | 3.5 | 3.1 | 5.0 |
+| gain | 3.0 | 6.2 | 4.2 | 3.5 |
+| lose | 3.3 | 7.7 | 4.2 | 6.6 |
+| maintain | 2.4 | 4.0 | 2.8 | 5.7 |
 
 ## 2. Allergy safety (20 random users with 1-3 stated allergies)
 - Allergies fully detected by the parser: **100.0%**
-- Food items served: 1,670
+- Food items served: 1,711
 - Items containing a stated allergen: **0**
-- Of which Egyptian dishes served: 128 (their allergens come from their ingredients)
+- Of which Egyptian dishes served: 89 (their allergens come from their ingredients)
 
 ## 3. Allergen tagger (deterministic dictionary, 32 hand-labelled foods, 52 decisions)
 - Precision: **100.0%**   Recall: **100.0%**
@@ -51,38 +51,38 @@ Share of meals eaten:
 
 | Hidden dislike | Mode | Week 1 | Week 2 | Week 3 | Week 4 |
 |---|---|---|---|---|---|
-| dislikes beef & lamb | no feedback | 79.8% | 83.3% | 79.7% | 77.4% |
-| dislikes beef & lamb | with feedback | 79.8% | 98.8% | 97.6% | 96.4% |
-| dislikes eggs & cottage cheese | no feedback | 82.1% | 86.9% | 85.7% | 83.3% |
-| dislikes eggs & cottage cheese | with feedback | 82.1% | 97.6% | 96.4% | 97.6% |
-| dislikes fish & seafood | no feedback | 91.7% | 89.3% | 90.5% | 91.7% |
-| dislikes fish & seafood | with feedback | 91.7% | 98.8% | 98.8% | 98.8% |
+| dislikes beef & lamb | no feedback | 75.0% | 77.4% | 78.6% | 73.8% |
+| dislikes beef & lamb | with feedback | 75.0% | 95.2% | 98.8% | 98.8% |
+| dislikes eggs & cottage cheese | no feedback | 86.9% | 80.9% | 80.9% | 80.9% |
+| dislikes eggs & cottage cheese | with feedback | 86.9% | 95.2% | 98.8% | 98.8% |
+| dislikes fish & seafood | no feedback | 89.3% | 90.5% | 88.1% | 90.5% |
+| dislikes fish & seafood | with feedback | 89.3% | 100.0% | 100.0% | 100.0% |
 
 Disliked foods served per week:
 
 | Hidden dislike | Mode | Week 1 | Week 2 | Week 3 | Week 4 |
 |---|---|---|---|---|---|
-| dislikes beef & lamb | no feedback | 5.7 | 4.7 | 5.7 | 6.3 |
-| dislikes beef & lamb | with feedback | 5.7 | 0.3 | 0.7 | 1.0 |
-| dislikes eggs & cottage cheese | no feedback | 5.3 | 4.3 | 4.3 | 4.7 |
-| dislikes eggs & cottage cheese | with feedback | 5.3 | 0.7 | 1.0 | 0.7 |
-| dislikes fish & seafood | no feedback | 2.3 | 3.0 | 2.7 | 2.3 |
-| dislikes fish & seafood | with feedback | 2.3 | 0.3 | 0.3 | 0.3 |
+| dislikes beef & lamb | no feedback | 7.0 | 6.3 | 6.0 | 7.3 |
+| dislikes beef & lamb | with feedback | 7.0 | 1.3 | 0.3 | 0.3 |
+| dislikes eggs & cottage cheese | no feedback | 4.3 | 5.7 | 5.7 | 6.0 |
+| dislikes eggs & cottage cheese | with feedback | 4.3 | 1.3 | 0.3 | 0.3 |
+| dislikes fish & seafood | no feedback | 3.0 | 2.7 | 3.3 | 2.7 |
+| dislikes fish & seafood | with feedback | 3.0 | 0.0 | 0.0 | 0.0 |
 
 ## 7. Speed
-- Weekly plan generation: mean **4.50 s**, max 6.48 s (after models are loaded).
+- Weekly plan generation: mean **3.53 s**, max 4.52 s (after models are loaded).
 
 ## 8. Nutrients (84 planned days; same users, same seeds) - nutrient-aware planner vs macros only
 "On target" = at least the daily minimum (fiber, potassium, calcium, iron) or at most the limit (saturated fat, sodium).
 
 | Nutrient | Days on target - macros only | Days on target - nutrient-aware (final) |
 |---|---|---|
-| Calcium | 25.0% | 56.0% |
-| Fiber | 56.0% | 100.0% |
-| Iron | 61.9% | 86.9% |
-| Potassium | 63.1% | 91.7% |
-| Saturated fat | 97.6% | 100.0% |
-| Sodium | 64.3% | 100.0% |
+| Calcium | 29.8% | 89.3% |
+| Fiber | 50.0% | 96.4% |
+| Iron | 70.2% | 89.3% |
+| Potassium | 65.5% | 88.1% |
+| Saturated fat | 95.2% | 100.0% |
+| Sodium | 70.2% | 100.0% |
 
 Days over a daily cap (iron 45 mg and calcium 2,500 / 2,000 mg = safe upper limits; fiber 2x its target; sodium and
 saturated fat their limits):
@@ -92,18 +92,18 @@ saturated fat their limits):
 | Calcium | 1.2% | 0.0% |
 | Fiber | 0.0% | 0.0% |
 | Iron | 0.0% | 0.0% |
-| Saturated fat | 2.4% | 0.0% |
-| Sodium | 35.7% | 0.0% |
+| Saturated fat | 4.8% | 0.0% |
+| Sodium | 29.8% | 0.0% |
 
-Macro error: 4.1% (macros only) vs 4.9% (nutrient-aware).
+Macro error: 4.2% (macros only) vs 5.2% (nutrient-aware).
 
 ## 9. Diet modes (8 random users per mode, 1 week each)
 | Mode | Sodium / day | Days under sodium limit | Sugars / day | Days under sugar limit | Carbs (% kcal) | Left-out foods served | Macro error |
 |---|---|---|---|---|---|---|---|
-| none | 1,275 mg | 100.0% | 61 g | - | 46.5% | 0 | 4.0% |
-| diabetes-friendly | 1,230 mg | 100.0% | 34 g | 100.0% | 40.5% | 0 | 3.6% |
-| low-salt | 684 mg | 100.0% | 62 g | - | 46.3% | 0 | 3.9% |
-| both | 676 mg | 100.0% | 36 g | 100.0% | 41.2% | 0 | 4.7% |
+| none | 1,464 mg | 100.0% | 65 g | - | 46.4% | 0 | 4.6% |
+| diabetes-friendly | 1,440 mg | 100.0% | 35 g | 100.0% | 40.5% | 0 | 3.7% |
+| low-salt | 720 mg | 100.0% | 68 g | - | 46.7% | 0 | 4.7% |
+| both | 694 mg | 100.0% | 37 g | 98.2% | 41.7% | 0 | 5.5% |
 
 Limits: sodium 2,300 mg (1,500 mg low-salt); sugars 10% of calories (diabetes-friendly); carbs <= 40% of calories
 (diabetes-friendly). "Left-out foods served" counts foods the mode should exclude that still reached a plan.
@@ -111,9 +111,9 @@ Limits: sodium 2,300 mg (1,500 mg low-salt); sugars 10% of calories (diabetes-fr
 ## 10. Egyptian dishes (8 random users per setting, 1 week each)
 | Setting | Dish meals / week | Share of meals | Different dishes / week | Macro error |
 |---|---|---|---|---|
-| never | 0.0 (range 0-0) | 0.0% | 0.0 | 5.3% |
-| sometimes | 6.4 (range 4-9) | 22.8% | 5.0 | 5.1% |
-| often | 10.8 (range 10-12) | 38.4% | 8.0 | 4.9% |
+| never | 0.0 (range 0-0) | 0.0% | 0.0 | 5.7% |
+| sometimes | 5.1 (range 2-7) | 18.3% | 4.6 | 5.7% |
+| often | 8.2 (range 4-13) | 29.5% | 7.4 | 5.9% |
 
 ## 11. Held-out sentences (parser on wording it was not built with)
 Not collected yet. Send `data/evaluation/heldout_sentences.xlsx` (make it with `python -m src.heldout --template`) to 5-10 people who did not build the app, put the filled sheet back in `data/evaluation/`, and run this script again.

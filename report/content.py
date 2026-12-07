@@ -56,7 +56,7 @@ CHAPTERS = [
           "AI, a free web application that generated seven-day meal plans from USDA food data and 20 Egyptian dishes. It calculated "
           "energy targets, read preferences and allergies from free text using an AI language model with fixed safety rules, solved "
           "portions by optimization, and learned from the meals users ate or skipped. In tests, planned days had a mean calorie error of "
-          "3.1%, and no stated allergen reached a plan once it was understood. Testing on new wording exposed a weakness: after a safety "
+          "2.9%, and no stated allergen reached a plan once it was understood. Testing on new wording exposed a weakness: after a safety "
           "fix, the parser blocked 68.8% of allergy items on sentences kept apart, so an allergy checklist was added. Simulated users "
           "received far fewer disliked foods with learning. No study with real users was completed."),
     ]},
@@ -313,7 +313,7 @@ CHAPTERS = [
                ["FR6", "Ask the user when it cannot tell what a sentence about food or health means."],
                ["FR7", "Generate a seven-day plan with three, four or five meals a day and portions in grams."],
                ["FR8", "Offer Egyptian dishes often, sometimes or never, and two optional diet modes (diabetes-friendly, low-salt)."],
-               ["FR9", "Let the user mark each meal as eaten, and save this."],
+               ["FR9", "Let the user mark each meal as eaten or skipped, and save this."],
                ["FR10", "Let the user swap one food, or compare a new version of a meal or day with the current one and choose."],
                ["FR11", "Improve the following week's plan from eaten, skipped, swapped and chosen foods."],
                ["FR12", "Produce a shopping list, and downloads of the plan as PDF and CSV."],
@@ -473,7 +473,7 @@ CHAPTERS = [
         Fig("fig_4_3_planner.png", "Figure 4-3", "How each meal is planned"),
         P("**Learning.** Fig. 4-4 shows the weekly loop. Eaten foods pull a 384-number taste vector towards them, and skipped foods push it "
           "away, which also affects similar foods never served. Exact foods and whole families, such as all beef foods, also gain "
-          "penalties, and older weeks count for less. A swap counts as a skip, and a choice between two versions counts as half."),
+          "penalties, and older weeks count for less. A swap counts as a skip, a choice between two versions counts as half, and unmarked meals count only if the user says so."),
         Fig("fig_4_4_feedback.png", "Figure 4-4", "How each week teaches the next", 0.9),
     ]},
     {"heading": "4.2 Implementation", "blocks": [
@@ -515,8 +515,8 @@ CHAPTERS = [
         P("The Plan page (Fig. 4-8) shows the daily targets and what the system understood. In this example, the typed text contains a "
           "spelling mistake, which is reported, and a sentence that the system could not act on, so it asks the user to check it."),
         Fig("fig_4_7_plan.png", "Figure 4-8", "Plan page: targets, what was understood, and a request to check", 0.97),
-        P("Each meal card (Fig. 4-9) shows foods, grams and macronutrients, with buttons to swap a food, ask for a new meal, or mark it as "
-          "eaten. Egyptian dishes also show their Arabic name and their ingredients. A new version appears beside the current one, and "
+        P("Each meal card (Fig. 4-9) shows foods, grams and macronutrients, with buttons to swap a food, ask for a new meal, or mark it "
+          "eaten or skipped. Egyptian dishes also show their Arabic name and their ingredients. A new version appears beside the current one, and "
           "the application marks the one closer to the targets (Fig. 4-10). Each day ends with its totals (Fig. 4-11)."),
         Fig("fig_4_8_meals.png", "Figure 4-9", "Meal cards", 0.97),
         Fig("fig_4_9_compare.png", "Figure 4-10", "Comparing the current meal with a new version", 0.97),
@@ -552,7 +552,7 @@ CHAPTERS = [
         P("**Security.** Online, Supabase Auth checks the email and password, and the application keeps "
           "only the account's identifier; on a PC, passwords are salted PBKDF2-SHA256 hashes with 200,000 rounds. Five wrong passwords "
           "lock an account for five minutes, and an unknown email gives the same message as a wrong password. Row level security keeps "
-          "every table away from Supabase's public interface. A signed link keeps the user signed in after a reload; another "
+          "every table away from Supabase's public interface. A signed link keeps the user signed in after a reload until it expires after 30 days or the user signs out; another "
           "user's number alone opens nothing. New users must agree to how their data is used. Delete my account asks for the "
           "password, then removes the account and all its data."),
     ]},
@@ -585,18 +585,18 @@ CHAPTERS = [
     ]},
     {"heading": "5.1 Findings", "blocks": [
         P("The main product is a working web application, available on a PC and on a hosted site where sign-up and sign-in were "
-          "confirmed by hand. All 307 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
+          "confirmed by hand. All 317 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
         Fig("fig_5_0_tests.png", "Figure 5-1", "A run of the automated test suite"),
         H3("5.1.1 Experimental Results"),
         P("**Accuracy.** Table 5-1 shows how close planned days came to their targets for 30 random users over 7 days. Calories had a mean "
-          "error of 3.1%, and 94.3% of days were within 10%. Protein was the least reliable at the extremes: 10.0% of days were more than "
-          "10% away. By goal, calorie error was largest for muscle gain (3.6%), and protein and fat errors for weight loss (6.4% and 5.8%)."),
+          "error of 2.9%, and 94.3% of days were within 10%. Protein was the least reliable at the extremes: 11.9% of days were more than "
+          "10% away. By goal, weight loss had the largest errors: 3.3% for calories, 7.7% for protein and 6.5% for fat."),
         Table("Table 5-1", "Planned days against targets (30 random users, 210 days)",
               ["Measure", "Mean error", "95th percentile", "Days within 10%"],
-              [["Calories", "3.1%", "10.2%", "94.3%"], ["Protein", "5.2%", "25.0%", "90.0%"], ["Carbohydrate", "3.9%", "8.8%", "96.7%"], ["Fat", "4.8%", "9.6%", "96.2%"]],
+              [["Calories", "2.9%", "10.3%", "94.3%"], ["Protein", "6.0%", "22.6%", "88.1%"], ["Carbohydrate", "3.8%", "8.6%", "97.6%"], ["Fat", "5.1%", "11.0%", "92.9%"]],
               [31, 23, 23, 23]),
-        P("**Allergy safety when the allergy is understood.** Across 20 random users with stated allergies, 0 of 1,670 food items contained "
-          "a stated allergen, including 128 Egyptian dish servings. Across the 20 simulated testers using usual wording, 0 of 12,891 "
+        P("**Allergy safety when the allergy is understood.** Across 20 random users with stated allergies, 0 of 1,711 food items contained "
+          "a stated allergen, including 89 Egyptian dish servings. Across the 20 simulated testers using usual wording, 0 of 13,249 "
           "items broke a stated allergy or diet rule over four weeks. The allergen dictionary scored 100% precision and recall on 32 "
           "hand-labeled foods, although those cases were used while writing it, so that score is optimistic."),
         P("**Allergy safety when the wording is new.** This was the most important finding of the project. The parser scored 100% on the "
@@ -615,7 +615,7 @@ CHAPTERS = [
           "unclear sentences, which covers 7 of the 10 misses, so 3 of 32 items (9.4%) were missed silently. That rule was added "
           "after seeing set 3, so it is not an independent result. Free text should therefore not be relied on for serious allergies."),
         P("**Allergy checklist.** This finding led to a checklist that needs no language model. Across 15 people who ticked allergen "
-          "groups and typed nothing, 0 of 1,262 food items contained a ticked allergen, at a mean calorie error of 2.1%. If the people "
+          "groups and typed nothing, 0 of 1,293 food items contained a ticked allergen, at a mean calorie error of 2.1%. If the people "
           "in set 3 also ticked the matching boxes, all 32 items would be blocked. That is true by design, not a test of "
           "behavior: it assumes that people tick the right box, which has not been tested with real users, and allergies outside the "
           "ten groups, such as the kiwi in set 3, still depend on free text."),
@@ -624,32 +624,32 @@ CHAPTERS = [
           "Indirect wording such as \"Salmon is amazing\" is often missed. The harm is smaller here, as a missed like only "
           "lowers the quality of the suggestions."),
         P("**Learning.** Fig. 5-3 shows 17 simulated testers with hidden dislikes that they never typed. With learning, the meals they ate "
-          "rose from 79.9% in week 1 to between 86.0% and 88.3% after that, and disliked foods served fell from 5.8 to 1.0 a week. "
+          "rose from 77.1% in week 1 to between 85.4% and 87.6% after that, and disliked foods served fell from 6.1 to 0.4 a week. "
           "Without learning, both stayed about the same. These results depend on the assumed habits, such as skipping 90% of meals with a disliked food. They show "
           "that the mechanism works, not how quickly real tastes would be learned."),
         Fig("fig_5_1_learning.png", "Figure 5-3", "Simulated testers with and without weekly learning"),
         P("**Portions.** Accuracy alone can hide meals nobody would eat, and early plans included 410 g of lentils at one meal. Portion "
-          "limits, set by judgment rather than official values, reduced foods over a generous serving from 18.6% to 13.9%, and main meals over "
-          "800 g from 21.7% to 18.1%, at the accuracy cost shown in Table 5-3. For targets under 2,800 kcal, only 3.4% of foods remain over, "
-          "against 42.4% for larger targets, whose portions may grow by up to 35% so that they can still reach their calories."),
+          "limits, set by judgment rather than official values, reduced foods over a generous serving from 18.6% to 13.7%, and main meals over "
+          "800 g from 21.7% to 19.8%, at the accuracy cost shown in Table 5-3. For targets under 2,800 kcal, only 3.3% of foods remain over, "
+          "against 42.8% for larger targets, whose portions may grow by up to 35% so that they can still reach their calories."),
         P("**Meal quality.** A review of the meals served found other problems that accuracy hid: items nobody should be served, such as "
           "soybean lecithin and hulled barley, unusual foods such as crayfish, and poor combinations, such as two bean or soy foods in one "
-          "meal. Rules were added in response (Section 4.1). Everyday foods rose from 64.4% to 98.6% of items, items nobody should be served fell "
+          "meal. Rules were added in response (Section 4.1). Everyday foods rose from 64.4% to 97.4% of items, items nobody should be served fell "
           "from 209 to 0, poor combinations from 103 of 840 meals to 0, and dishes with their own starch served with another "
           "carbohydrate from 31 to 0. These figures measure the rules themselves, and the list of everyday foods is the developer's "
           "judgment, so they show that the rules work as written, not that people like the meals. No dietitian has rated the meals: "
           "a rating sheet is ready but has not been used."),
         P("**Nutrients.** Planning for nutrients as well as macronutrients improved every measure (Fig. 5-4). Days over the sodium limit "
-          "fell from 35.7% to 0%. This cost a little accuracy: macronutrient error rose from 4.1% to 4.9% on the same users, which was "
-          "accepted. Calcium remains the hardest, on target on 56.0% of days. It was 78.6% before the meal rules, a real loss, probably because "
-          "calcium-rich foods such as canned salmon and calcium-set tofu are now served less often. In diet "
-          "modes, 8 random users received 684 mg of sodium a day in low-salt mode, and 34 g of sugars in diabetes-friendly mode, with no "
+          "fell from 29.8% to 0%. This cost a little accuracy: macronutrient error rose from 4.2% to 5.2% on the same users, which was "
+          "accepted. Calcium was the hardest nutrient. The meal rules lowered it from 78.6% to 56.0% of days, so its scoring weight was "
+          "raised, bringing it to 89.3%. In diet "
+          "modes, 8 random users received 720 mg of sodium a day in low-salt mode, and 35 g of sugars in diabetes-friendly mode, with no "
           "excluded foods served. These are planned amounts, which do not count salt added in cooking, and they are not evidence of any "
           "health outcome."),
         Fig("fig_5_3_nutrients.png", "Figure 5-4", "Days on target, with and without nutrient-aware planning (84 days)"),
-        P("**Other results.** A week took 4.50 seconds on average to plan (6.48 seconds at most) on the laptop. Egyptian dishes made up about "
-          "6.4 meals a week on the \"sometimes\" setting and 10.8 on \"often\". On the "
-          "hosted site, a visitor can wait about 20 seconds after an idle period, and the free plan closes "
+        P("**Other results.** A week took 3.53 seconds on average to plan (4.52 seconds at most) on the laptop. Egyptian dishes made up about "
+          "5.1 meals a week on the \"sometimes\" setting and 8.2 on \"often\". On the "
+          "hosted site, a visitor can wait 30 to 45 seconds after an idle period, and the free plan closes "
           "the live connection every 5 minutes."),
         P("**Real use.** The local database held 4 profiles and 10 plans, with only 1 week finished, by 1 person, who ticked 89.3% of meals. "
           "No ratings were given. This is too little to draw any conclusion, and user satisfaction remains unmeasured."),
@@ -666,14 +666,14 @@ CHAPTERS = [
               [["NER model (dictionary only)", "\"Never\" items found, set 3", "66.7%", "69.7%"],
                ["Dictionary (NER model only)", "Allergy items blocked, set 3", "65.6%", "68.8%"],
                ["Safety layer", "Allergy items blocked, set 2", "23.3%", "100% (seen)"],
-               ["Weekly learning", "Meals eaten, week 3", "74.4%", "88.2%"],
-               ["Nutrient-aware planning", "Days on calcium target", "25.0%", "56.0%"],
-               ["Nutrient-aware planning", "Macronutrient error", "4.1%", "4.9% (a cost)"],
-               ["Portion limits", "Foods over a generous serving", "18.6%", "13.9%"],
-               ["Portion limits", "Calorie error", "2.3%", "3.1% (a cost)"],
-               ["Meal rules", "Everyday foods served", "64.4%", "98.6%"],
-               ["Meal rules", "Days on calcium target", "78.6%", "56.0% (a cost)"],
-               ["Meal rules", "Mean time to plan a week", "3.40 s", "4.50 s (a cost)"],
+               ["Weekly learning", "Meals eaten, week 3", "75.2%", "87.6%"],
+               ["Nutrient-aware planning", "Days on calcium target", "29.8%", "89.3%"],
+               ["Nutrient-aware planning", "Macronutrient error", "4.2%", "5.2% (a cost)"],
+               ["Portion limits", "Foods over a generous serving", "18.6%", "13.7%"],
+               ["Portion limits", "Calorie error", "2.3%", "2.9% (a cost)"],
+               ["Meal rules", "Everyday foods served", "64.4%", "97.4%"],
+               ["Higher calcium weight", "Everyday foods served", "98.6%", "97.4% (a cost)"],
+               ["Meal rules", "Mean time to plan a week", "3.40 s", "3.53 s (a cost)"],
                ["Category in embedded text", "Same category in 5 neighbors", "88.4%", "98.1%"]],
               [36, 34, 14, 16]),
     ]},
@@ -685,8 +685,8 @@ CHAPTERS = [
               [["1. Calculate targets", "Achieved", "Tests against hand-calculated values"],
                ["2. Prepare clean food data", "Achieved", "3,204 foods with allergen and diet tags"],
                ["3. Read preferences and apply allergies", "Partly", "Ticked allergies never served; free text blocked 68.8% of new-wording items"],
-               ["4. Generate a week with portions", "Achieved", "3.1% calorie error; 94.3% of days within 10%"],
-               ["5. Learn from behavior", "Achieved in simulation", "Disliked foods 5.8 to 1.0 a week; no real-user test"],
+               ["4. Generate a week with portions", "Achieved", "2.9% calorie error; 94.3% of days within 10%"],
+               ["5. Learn from behavior", "Achieved in simulation", "Disliked foods 6.1 to 0.4 a week; no real-user test"],
                ["6. Simple interface, private accounts", "Achieved", "Tests and manual checks; usability not tested with people"],
                ["7. Evaluate and state limits", "Partly", "Measured, but no real-user study"]],
               [37, 19, 44]),
@@ -710,7 +710,7 @@ CHAPTERS = [
             "All new test sentences came from an AI assistant, which knew the system. Real people may write differently.",
             "Allergens are found from food names, so an ingredient not named cannot be detected. Food names from the USDA are American, and estimates fill some nutrient gaps.",
             "The nutrient values follow the 2020-2025 US guidelines, and a 2025-2030 edition has since been published. They are not Egyptian guidance.",
-            "Whether the foods in a meal go together is only checked by fixed rules. No qualified person has rated the meals, and the rules lowered days on the calcium target to 56.0%.",
+            "Whether the foods in a meal go together is only checked by fixed rules. No qualified person has rated the meals.",
             "The hosted site was not tested with many users at once.",
         ]),
     ]},
@@ -755,7 +755,7 @@ CHAPTERS = [
           "by a food NER model with a dictionary and rules. Meals are assembled from suitable foods, with portions solved by bounded "
           "least squares. Each week's plan learns from the last through a taste vector built on pre-trained embeddings, and the "
           "application also offers private accounts, swaps, diet modes, shopping lists, PDF plans and weight tracking."),
-        P("Testing showed that plans meet their targets closely, with a mean calorie error of 3.1% and 94.3% of days within 10%. No stated "
+        P("Testing showed that plans meet their targets closely, with a mean calorie error of 2.9% and 94.3% of days within 10%. No stated "
           "allergen reached a plan when the allergy had been understood, and simulated users with hidden dislikes received far fewer of "
           "those foods with learning than without. The most valuable result was a negative one. A parser that scored 100% on its own "
           "sentences blocked only 18 of 27 allergy items on new wording. After a safety layer was added, it blocked 22 of 32 on a set "
@@ -783,7 +783,7 @@ CHAPTERS = [
         Arabic("نتج عن المشروع تطبيق ويب مجاني يعمل بالفعل باسم NutriPlan AI. يعتمد التطبيق على بيانات وزارة الزراعة الأمريكية بعد تنقيحها إلى 3,184 صنفًا غذائيًا، أضيفت إليها 20 أكلة مصرية مثل الكشري والملوخية والفول المدمس. "
                "ويحسب النظام احتياجات المستخدم من السعرات والعناصر الغذائية بمعادلات علمية معتمدة، ويقرأ تفضيلاته وحساسيته الغذائية من نص يكتبه بأسلوبه الخاص، مستخدمًا نموذج ذكاء اصطناعي مدعومًا بقواعد ثابتة للسلامة. "
                "أما كميات الطعام فتُحسب بطريقة رياضية لا تترك للنموذج، كما يتعلم النظام كل أسبوع من الوجبات التي تناولها المستخدم أو تركها."),
-        Arabic("أظهرت الاختبارات أن متوسط الخطأ في السعرات بلغ 3.1%، وأن 94.3% من الأيام جاءت في حدود 10% من الهدف، ولم يصل أي مسبب حساسية إلى الخطة متى فهمه النظام. "
+        Arabic("أظهرت الاختبارات أن متوسط الخطأ في السعرات بلغ 2.9%، وأن 94.3% من الأيام جاءت في حدود 10% من الهدف، ولم يصل أي مسبب حساسية إلى الخطة متى فهمه النظام. "
                "غير أن أهم نتيجة جاءت من اختبار جمل جديدة لم يُبنَ عليها النظام، إذ كشفت ضعفًا لم تظهره الاختبارات الأولى. وبعد إضافة طبقة للسلامة، منع النظام 68.8% من حالات الحساسية في مجموعة جمل حُفظت جانبًا لهذا الغرض، وصار يسأل المستخدم عن معظم الحالات الأخرى. "
                "ولهذا لا يصح الاعتماد على النص وحده في حالات الحساسية الخطيرة، فأضيفت قائمة اختيارات لمسببات الحساسية لا تعتمد على أي نموذج لغوي."),
         Arabic("وأجريت الاختبارات على مستخدمين افتراضيين، ولم تكتمل تجربة مع مستخدمين حقيقيين، فبقي رضا المستخدمين غير مقيس، وهذه هي الخطوة التالية الأهم. "

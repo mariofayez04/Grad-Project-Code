@@ -66,6 +66,8 @@ MIN_SIDE_GRAMS = 30        # an optional side smaller than this isn't worth serv
 MEAL_GRAMS = {"breakfast": 550, "lunch": 750, "dinner": 750, "snack": 350, "morning_snack": 350}  # a meal most people would finish
 W_BULK = 2.0               # penalty per whole meal's weight above that amount
 SWAP_CALORIE_MARGIN = 0.12  # a suggested swap stays this close to the calories it replaces
+SWAP_UNFAMILIAR = 0.15     # swap suggestions: how much lower a food ranks when it isn't an everyday food
+DISH_REPEAT_PENALTY = 1.0  # an Egyptian dish already planned this week ranks this much lower again (on top of the usual)
 SWAP_LIST_SIZE = 30        # ranked replacements kept for 'Swap a food' (shown 3 at a time)
 SEARCH_WORD_BONUS = 0.3    # typed search: bonus when every typed word is in the food name
 
@@ -101,7 +103,8 @@ EVERYDAY = {
 W_UNFAMILIAR = 1.5         # how much lower a food ranks when it isn't an everyday food
 
 WEIRD_PROTEIN_RE = (r"New Zealand|imported|headcheese|souse|scrapple|loaf|pate|spread|roll\b|canned.*(pork|beef)|meatless|"
-                    r"cured|water added|unheated|dried|powder|\bmixture\b|substitute|whole, raw|ground, raw")
+                    r"cured|water added|unheated|dried|powder|\bmixture\b|substitute|whole, raw|ground, raw|"
+                    r"sliced|deli|mesquite|fat-free|honey roasted|oven-roasted")  # last line: processed lunch meats
 
 
 @dataclass
@@ -127,7 +130,8 @@ MAIN_CARB = Component(
             r"chickpeas|corn|barley|freekeh)\b",
     exclude=DESSERT_RE + "|" + NOT_A_SIDE_RE + r"|baked beans|refried|cereal|salad|scalloped|rice cake|crumbs|with pork|"
                                               r"chow mein|fried|canned|flakes|pudding|fritter|candied|glazed|skin\b|leaves|"
-                                              r"hulled|as purchased|\bdry\b",
+                                              r"hulled|as purchased|\bdry\b|protein-fortified|vegetable|spinach|"
+                                              r"glutinous",
     grams=(60, 280))
 VEGETABLE = Component("vegetable", ("vegetable",), include=COMMON_VEG,
                       exclude=r"pickled|dehydrated|juice|sauce|cream|soup|frozen.*butter|canned.*(cream|sauce)|onion rings|batter|"
@@ -336,6 +340,11 @@ def is_everyday(description, role):
     return pattern is None or re.search(pattern, description, re.I) is not None
 
 
+def portion_scale(daily_kcal):
+    """Bigger eaters get bigger maximum portions, within reason (1.0 up to MAX_PORTION_SCALE)."""
+    return float(np.clip((daily_kcal or 0) / PORTION_BASE_KCAL, 1.0, MAX_PORTION_SCALE))
+
+
 def legume_like(description, role):
     """Beans, lentils, soy and the dishes built on them: filling, so one per meal is enough."""
     return bool(role == "legume" or re.match(r"(tofu|tempeh)\b", description, re.I)
@@ -346,6 +355,10 @@ def combo_allowed(foods, slot):
     """Do these foods go together? foods: [(description, role)]. Fixed rules for what looks wrong on one plate."""
     if sum(legume_like(d, r) for d, r in foods) > 1:
         return False
+    dish = next((d for d, r in foods if r == "dish"), None)
+    if dish and BEAN_DISH_RE.match(dish) and any(
+            r == "protein" and re.match(r"(chicken|turkey|fish|beef|lamb|veal)", d, re.I) for d, r in foods):
+        return False  # koshari or ful with fish or chicken on the side doesn't look like a meal
     if slot == "breakfast":
         roles = {r for _, r in foods}
         cereal = any(re.match(r"(cereals|oats|granola)", d, re.I) for d, _ in foods)
@@ -437,6 +450,8 @@ class MealPlanner:
         df["_hi"] = [b[1] for b in bounds]
         df["_score"] = (W_FIT * role_fit(df, component) + W_TASTE * df["taste"] + W_PREF * df["pref_score"] - df["penalty"]
                         - W_UNFAMILIAR * np.array([not is_everyday(d, r) for d, r in zip(df["description"], df["meal_role"])], dtype=float))
+        if component.name == "dish":  # a dish someone names ("I love koshari") is a whole meal they asked for: count it three times
+            df["_score"] += 2 * W_PREF * df["pref_score"].clip(lower=0)
         return df
 
     def _candidates(self, slot, component, used_ids, used_bases_week, used_bases_today, exclude_ids=frozenset(),
@@ -449,11 +464,17 @@ class MealPlanner:
         if pool.empty:
             return pool
         score = pool["_score"].to_numpy().copy()
+        # A food the person skipped or said they dislike gets no nutrient bonus (calcium must not bring back the
+        # dairy they keep skipping); nutrient penalties such as sodium still count.
+        unwanted = ((pool["penalty"] > 0) | (pool["pref_score"] < 0)).to_numpy()
         for n in self.nut_cols:  # nutrient score, without the nutrients the day already has enough of
             if (pace or {}).get(n, 1.0):
-                score += W_NUT * pool[f"nut_{n}"].to_numpy()
+                part = pool[f"nut_{n}"].to_numpy()
+                score += W_NUT * np.where(unwanted, np.minimum(part, 0.0), part)
         score -= REPEAT_PENALTY * pool["fdc_id"].map(used_ids).fillna(0).to_numpy()
         score -= BASE_REPEAT_PENALTY * pool["base_name"].map(used_bases_week).fillna(0).to_numpy()
+        if component.name == "dish":  # the same dish two days running looks lazy: spread them over the week
+            score -= DISH_REPEAT_PENALTY * pool["fdc_id"].map(used_ids).fillna(0).to_numpy()
         score += self.rng.gumbel(0, NOISE, len(score))
         top = np.argsort(-score)[:component.top_k]
         return pool.iloc[top].assign(_final=score[top])
@@ -537,7 +558,7 @@ class MealPlanner:
 
     def _set_portion_scale(self, daily):
         # Bigger eaters get bigger maximum portions, within reason. Past that the planner chooses denser foods.
-        self.portion_scale = float(np.clip(daily["calories"] / PORTION_BASE_KCAL, 1.0, MAX_PORTION_SCALE))
+        self.portion_scale = portion_scale(daily["calories"])
 
     def _use(self, items, used_ids, used_bases_week, used_today=None):
         """Count foods as used (for the variety penalties)."""
@@ -654,7 +675,8 @@ def suggest_substitutes(fdc_id, allowed_foods, embeddings, k=5, slot=None, exclu
         return p / np.maximum(np.linalg.norm(p, axis=1, keepdims=True), 1e-9)
 
     macro = profile(cands) @ profile(row.to_frame().T)[0]
-    cands["similarity"] = 0.6 * sem + 0.4 * macro
+    unfamiliar = np.array([not is_everyday(d, r) for d, r in zip(cands["description"], cands["meal_role"])], dtype=float)
+    cands["similarity"] = 0.6 * sem + 0.4 * macro - SWAP_UNFAMILIAR * unfamiliar  # same rule as the planner
     cands = cands.sort_values("similarity", ascending=False)
     return cands if k is None else cands.head(k)
 
@@ -666,10 +688,10 @@ def _diverse(df, limit):
     return df[~df["base_name"].duplicated() & ~names.duplicated()].head(limit)
 
 
-def _sized_item(r, calories, component):
-    """MealItem for food row `r` with the grams that give about `calories` kcal (within portion limits)."""
+def _sized_item(r, calories, component, scale=1.0):
+    """MealItem for food row `r` with the grams that give about `calories` kcal (within the person's portion limits)."""
     lo, hi = grams_bounds(r.description, r.meal_role, component)
-    top = max(np.floor(hi * MAX_PORTION_SCALE / 5) * 5, lo)     # a maximum portion is a multiple of 5 g too
+    top = max(np.floor(hi * scale / 5) * 5, lo)                  # a maximum portion is a multiple of 5 g too
     g = float(np.clip(round(calories / max(r.calories, 1) * 100 / 5) * 5, max(lo, 5), top))
     f = g / 100.0
     return MealItem(int(r.fdc_id), display_name(r.description), g, round(r.calories * f, 1),
@@ -681,12 +703,13 @@ def _swap_context(fdc_id, slot, embeddings):
     return row, component_of(row, slot) or Component("any", (row["meal_role"],))
 
 
-def swap_options(fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=SWAP_LIST_SIZE):
+def swap_options(fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=SWAP_LIST_SIZE, daily_kcal=None):
     """Ranked replacements (MealItems) for one food of a meal, one per base food, sized to keep its calories.
+    daily_kcal: the person's daily target, for the same portion limits as their plan.
     The app shows them a few at a time ("Show more options")."""
     subs = suggest_substitutes(fdc_id, allowed_foods, embeddings, None, slot, exclude_bases)
     _, component = _swap_context(fdc_id, slot, embeddings)
-    items = [_sized_item(r, calories, component) for r in _diverse(subs, 3 * k).itertuples()]
+    items = [_sized_item(r, calories, component, portion_scale(daily_kcal)) for r in _diverse(subs, 3 * k).itertuples()]
     # Portions are limited, so a light food may not reach the calories it replaces: it comes after the foods that do.
     items.sort(key=lambda i: abs(i.calories - calories) > SWAP_CALORIE_MARGIN * calories)  # keeps the ranking otherwise
     return items[:k]
@@ -701,7 +724,7 @@ def servable_foods(foods):
     return foods[foods["fdc_id"].isin(ids)]
 
 
-def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=3):
+def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=3, daily_kcal=None):
     """Replacements matching what the user typed (e.g. 'brown rice'), ranked by embedding similarity to the text.
     Only foods of the same kind (meal role) are searched, so the meal keeps its shape and macros stay close.
     Returns (items, best_similarity)."""
@@ -719,7 +742,8 @@ def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclud
     words = cands["description"].str.contains(term_regex(term)).to_numpy()  # every typed word appears in the name
     cands["similarity"] = sims + SEARCH_WORD_BONUS * words
     cands = cands.sort_values("similarity", ascending=False)
-    return [_sized_item(r, calories, component) for r in _diverse(cands, k).itertuples()], float(cands["similarity"].iloc[0])
+    scale = portion_scale(daily_kcal)
+    return [_sized_item(r, calories, component, scale) for r in _diverse(cands, k).itertuples()], float(cands["similarity"].iloc[0])
 
 
 def generate_week_plan(profile, foods=None, embeddings=None, taste_vector=None, food_penalties=None, seed=None):
