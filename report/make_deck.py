@@ -1,6 +1,6 @@
 """Builds the TM471 Part B presentation from the project's figures and data/evaluation/results.md.
 
-usage (needs python-pptx, not in requirements.txt): python report/make_deck.py . "report/Presentation Mario Fayez Sobhy 23510186.pptx" 317
+usage (needs python-pptx, not in requirements.txt): python report/make_deck.py . "report/Presentation Mario Fayez Sobhy 23510186.pptx" 344
 """
 import re
 import sys
@@ -123,13 +123,13 @@ def picture(slide, path, x, y, w, h, align="center"):
 
 
 def framed(slide, path, x, y, w, h, pad=0.14):
-    """A picture on a white rounded card, the card sized to the picture."""
+    """A picture centred on a white rounded card that fills the box, so card edges line up with the grid."""
     iw, ih = Image.open(path).size
     scale = min((w - 2 * pad) / iw, (h - 2 * pad) / ih)
     pw, ph = iw * scale, ih * scale
-    cx, cy = x + (w - pw - 2 * pad) / 2, y + (h - ph - 2 * pad) / 2
-    card(slide, cx, cy, pw + 2 * pad, ph + 2 * pad, radius=0.03)
-    return slide.shapes.add_picture(str(path), Inches(cx + pad), Inches(cy + pad), Inches(pw), Inches(ph))
+    card(slide, x, y, w, h)
+    return slide.shapes.add_picture(str(path), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2), Inches(pw),
+                                    Inches(ph))
 
 
 page_no = [0]
@@ -189,7 +189,7 @@ def stat(slide, x, y, w, h, value, label, sub=None, color=GREEN):
     text(slide, x + 0.3, y + 0.25, w - 0.6, 0.9, value, size=44, bold=True, color=color)
     text(slide, x + 0.3, y + 1.2, w - 0.6, 0.4, label, size=15, bold=True)
     if sub:
-        text(slide, x + 0.3, y + 1.6, w - 0.6, h - 1.7, sub, size=12.5, color=MUTED)
+        text(slide, x + 0.3, y + 1.6, w - 0.6, h - 1.7, sub, size=13.5, color=MUTED)
 
 
 def style_chart(chart, colors, legend=True, maxv=100):
@@ -236,8 +236,49 @@ notes(s, "Good morning. My name is Mario Fayez Sobhy and this is my TM471 gradua
          "Dr. Eid Emary. In the next minutes I will explain the problem, the design, how I built it, how I tested it, "
          "and the results, and then I will show it working.")
 
+# ---------- agenda ----------
+s = new_slide("Agenda", "What this talk covers")
+agenda = [("Introduction", "what NutriPlan AI is"), ("Problem", "why meal plans fail people"),
+          ("Solution", "one app for all four problems"), ("Control zone", "how the parts work together"),
+          ("Data used", "USDA foods and Egyptian dishes"), ("Models used", "the AI behind the plan"),
+          ("Results", "accuracy, safety and learning"), ("Screens", "the finished app"),
+          ("Challenges", "what was hard and how it was solved"), ("Conclusion", "limits, next steps, demo")]
+for i, (h, b) in enumerate(agenda):
+    col, r = divmod(i, 5)
+    x, y = 0.7 + col * 6.07, 1.75 + r * 1.02
+    card(s, x, y, 5.86, 0.86, radius=0.18)
+    dot(s, x + 0.22, y + 0.17, 0.52, GREEN, f"{i + 1:02d}", WHITE, 14)
+    text(s, x + 0.95, y + 0.1, 2.25, 0.66, h, size=18, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, x + 3.2, y + 0.1, 2.5, 0.66, b, size=14, color=MUTED, anchor=MSO_ANCHOR.MIDDLE)
+notes(s, "This is the plan for the talk. I start with what the project is and the problem it solves, then the "
+         "solution and how its parts work together, the data and the AI models, the results, the screens, the "
+         "challenges I met, and the conclusion, followed by a live demo.")
+
+# ---------- introduction ----------
+s = new_slide("Introduction", "NutriPlan AI: a meal plan that fits the person")
+card(s, 0.7, 1.75, 5.6, 5.05, fill=GREEN, line=None)
+text(s, 1.05, 2.05, 4.9, 2.1, "A web app that turns a short profile and one free-text sentence into a "
+     "7-day meal plan.", size=24, bold=True, color=WHITE)
+text(s, 1.05, 3.55, 4.9, 1.4, "It meets the person's calorie and nutrient targets, never serves a stated "
+     "allergen, and learns from the meals they eat or skip.", size=16, color=MINT)
+text(s, 1.05, 5.9, 4.9, 0.6, [[("Live at  ", {}), ("grad-project-code.vercel.app", {"bold": True})]], size=14,
+     color=MINT)
+goals = ["Calculate daily targets", "Understand free-text preferences", "Build a 7-day plan that hits the targets",
+         "Learn from eaten and skipped meals", "Deliver a usable, hosted web app", "Evaluate it honestly"]
+text(s, 6.6, 1.75, 6.0, 0.4, "Objectives", size=17, bold=True)
+for i, g in enumerate(goals):
+    y = 2.3 + i * 0.75
+    card(s, 6.6, y, 6.03, 0.62, radius=0.2)
+    dot(s, 6.78, y + 0.12, 0.38, GREEN, str(i + 1), WHITE, 12)
+    text(s, 7.35, y + 0.06, 4.1, 0.5, g, size=15, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, 11.45, y + 0.06, 1.0, 0.5, "Done", size=14, bold=True, color=GREEN, anchor=MSO_ANCHOR.MIDDLE,
+         align=PP_ALIGN.RIGHT)
+notes(s, "NutriPlan AI is a web app. You give it a short profile and one sentence in your own words, and it builds "
+         "a seven-day meal plan that meets your targets, never serves a food you are allergic to, and learns from "
+         "what you actually eat. These were the six objectives from Part A, and all six were delivered.")
+
 # ---------- 2. problem ----------
-s = new_slide("Introduction", "Why another meal planner?")
+s = new_slide("Problem", "Why another meal planner?")
 probs = [("1", "Plans ignore the person", "Most free plans are fixed menus. They do not read \"I hate mushrooms\" "
                                           "or \"I'm allergic to shrimp\"."),
          ("2", "Numbers are hard by hand", "Hitting a calorie target and a protein, carb and fat split every day "
@@ -250,58 +291,38 @@ for i, (n, head, body) in enumerate(probs):
     card(s, x, 1.85, 2.83, 3.0)
     dot(s, x + 0.3, 2.15, 0.55, MINT, n, GREEN, 16)
     text(s, x + 0.3, 2.95, 2.3, 0.7, head, size=17, bold=True)
-    text(s, x + 0.3, 3.65, 2.3, 1.5, body, size=13.5, color=MUTED)
+    text(s, x + 0.3, 3.65, 2.3, 1.5, body, size=14, color=MUTED)
 card(s, 0.7, 5.2, 11.93, 1.3, fill=MINT, line=None, radius=0.12)
-text(s, 1.0, 5.4, 11.4, 0.9, [[("Aim  ", {"bold": True, "color": GREEN}),
-                                ("A web app that turns a short profile and one free-text sentence into a 7-day plan "
-                                 "that meets the user's targets, never serves a stated allergen, and adapts to the "
-                                 "meals the user eats or skips.", {})]], size=16, anchor=MSO_ANCHOR.MIDDLE)
+text(s, 1.0, 5.4, 11.4, 0.9, [[("Goal  ", {"bold": True, "color": GREEN}),
+                                ("solve all four problems together, in one free web app that also works on a "
+                                 "phone.", {})]], size=16, anchor=MSO_ANCHOR.MIDDLE)
 notes(s, "The problem has four parts. Free plans are fixed and do not read what the person likes or is allergic to. "
          "Meeting calorie and macro targets by hand is tedious. Egyptian dishes are missing from most apps. And plans "
-         "do not learn. So the aim was one web app that solves all four together.")
+         "do not learn. So the goal was one free web app that solves all four together.")
 
-# ---------- 3. objectives ----------
-s = new_slide("Introduction", "Objectives and what was delivered")
-objs = [("Calculate daily targets", "Mifflin-St Jeor BMR, activity, goal, safety floor, macro split",
-         "Done"),
-        ("Understand free-text preferences", "BERT food NER plus an allergen dictionary that always double-checks",
-         "Done"),
-        ("Build a 7-day plan that hits the targets", "3 to 5 meals a day from 3,204 foods, grams solved by optimisation",
-         "Done"),
-        ("Learn from eaten and skipped meals", "Taste vector and food penalties carried to next week", "Done"),
-        ("Deliver a usable, hosted web app", "Accounts, nutrients, shopping list, PDF, weight tracking, live on Vercel",
-         "Done"),
-        ("Evaluate it honestly", f"{TESTS} automated tests, 12-part evaluation, simulated testers", "Done")]
-for i, (o, how, st) in enumerate(objs):
-    y = 1.75 + i * 0.84
-    card(s, 0.7, y, 11.93, 0.72, radius=0.18)
-    dot(s, 0.92, y + 0.16, 0.4, GREEN, str(i + 1), WHITE, 13)
-    text(s, 1.55, y + 0.08, 4.6, 0.56, o, size=16, bold=True, anchor=MSO_ANCHOR.MIDDLE)
-    text(s, 6.2, y + 0.08, 5.2, 0.56, how, size=13.5, color=MUTED, anchor=MSO_ANCHOR.MIDDLE)
-    text(s, 11.45, y + 0.08, 1.0, 0.56, st, size=14, bold=True, color=GREEN, anchor=MSO_ANCHOR.MIDDLE,
-         align=PP_ALIGN.RIGHT)
-notes(s, "These were the six objectives from Part A. All six were delivered. The last one matters: every number in "
-         "this talk comes from a script in the project that anyone can run again.")
-
-# ---------- 4. requirements ----------
-s = new_slide("Analysis", "Requirements and use cases")
-framed(s, FIG / "fig_3_1_use_case.png", 0.55, 1.6, 6.9, 5.35)
-card(s, 7.75, 1.75, 4.88, 5.05)
-text(s, 8.05, 1.98, 4.3, 0.4, "Non-functional requirements", size=17, bold=True)
-bullets(s, 8.05, 2.5, 4.35, 4.2, [
-    ("Safety", "a stated allergen is never served"),
-    ("Speed", "a full week in under 10 seconds"),
-    ("Privacy", "email and password sign-in; each person sees only their own data"),
-    ("Usability", "plain words, works on a phone, light and dark mode"),
-    ("Honesty", "for education only, not medical advice"),
-], size=14.5, gap=9)
-notes(s, "The use case diagram shows what one user can do: sign up, enter a profile, get a plan, mark meals eaten or "
-         "skipped, swap a food, ask for a new meal or day, download a PDF, log weight and finish the week. On the "
-         "right are the non-functional requirements; safety came first.")
+# ---------- solution ----------
+s = new_slide("Solution", "One app that answers all four problems")
+ans = [("1", "Reads the person", "free text: allergies, dislikes and likes; allergies are always double-checked"),
+       ("2", "Does the arithmetic", "grams are solved so each day hits calories, protein, carbs and fat"),
+       ("3", "Knows local food", "20 Egyptian dishes such as koshari, ful and molokhia"),
+       ("4", "Learns each week", "eaten and skipped meals change next week's plan")]
+for i, (n, h, b) in enumerate(ans):
+    col, r = i % 2, i // 2
+    x, y = 0.7 + col * 3.0, 1.75 + r * 2.6
+    card(s, x, y, 2.8, 2.45)
+    dot(s, x + 0.25, y + 0.25, 0.5, MINT, n, GREEN, 15)
+    text(s, x + 0.25, y + 0.95, 2.35, 0.4, h, size=16, bold=True)
+    text(s, x + 0.25, y + 1.4, 2.35, 1.0, b, size=14, color=MUTED)
+framed(s, FIG / "fig_3_1_use_case.png", 6.7, 1.75, 5.93, 5.05)
+notes(s, "The solution answers the four problems one by one, with the same numbers as the last slide. It reads what "
+         "the person writes, it does the arithmetic so the targets are met, it includes Egyptian dishes, and it "
+         "learns every week. The use case diagram shows what one user can do: sign up, enter a profile, get a plan, "
+         "mark meals eaten or skipped, swap a food, ask for a new meal or day, download a PDF, log weight and "
+         "finish the week.")
 
 # ---------- 5. architecture ----------
-s = new_slide("Design", "Architecture: small modules, one job each")
-framed(s, FIG / "fig_4_1_architecture.png", 0.55, 1.55, 7.6, 5.4)
+s = new_slide("Control zone", "How the parts work together")
+framed(s, FIG / "fig_4_1_architecture.png", 0.7, 1.75, 7.55, 5.05)
 card(s, 8.45, 1.75, 4.18, 5.05)
 bullets(s, 8.75, 2.0, 3.65, 4.7, [
     ("calculator", "targets from the profile"),
@@ -316,79 +337,14 @@ notes(s, "The system is split into Python modules with one job each. The Streaml
          "database code runs on SQLite on my PC and on Supabase Postgres online, chosen by one setting, so the tests "
          "run on both.")
 
-# ---------- 6. data ----------
-s = new_slide("Design", "Data: USDA foods plus 20 Egyptian dishes")
-stat(s, 0.7, 1.75, 2.85, 2.25, "3,184", "USDA SR Legacy foods", "cleaned from 7,793, public domain")
-stat(s, 3.75, 1.75, 2.85, 2.25, "20", "Egyptian dishes", "home recipes built from USDA ingredients", color=ORANGE)
-stat(s, 0.7, 4.2, 2.85, 2.6, "9", "allergen groups", "milk, egg, peanut, tree nut, shellfish, fish, soy, wheat, "
-     "sesame; tagged from food names")
-stat(s, 3.75, 4.2, 2.85, 2.6, "384", "numbers per food", "sentence embedding (all-MiniLM-L6-v2) used for similar "
-     "foods and taste", color=BLUE)
-framed(s, FIG / "fig_3_3_erd.png", 6.85, 1.55, 5.95, 5.4)
-notes(s, "The food data is USDA SR Legacy, cleaned down to 3,184 foods that people actually eat, plus 20 Egyptian "
-         "dishes I wrote as recipes of USDA ingredients, so their nutrients and allergens come from real data. Every "
-         "food has allergen and diet tags and an embedding. On the right is the database design: users, plans, "
-         "plan items, swaps, choices, weights and feedback.")
-
-# ---------- 7. parser ----------
-s = new_slide("Implementation  ·  AI part 1", "Understanding what the user writes")
-framed(s, FIG / "fig_4_2_parser.png", 0.55, 1.55, 12.25, 3.4)
-ex = [("I'm allergic to peanuts", "Never included", RGBColor(0xF6, 0xE3, 0xDD), RGBColor(0x8A, 0x3B, 0x24)),
-      ("I don't like mushroms", "Less often  (spelling fixed)", RGBColor(0xEC, 0xEE, 0xEA), INK),
-      ("I love chicken and rice", "More often", MINT, GREEN),
-      ("Cod is not safe for me", "Asks the user to check", RGBColor(0xFB, 0xF4, 0xD9),
-       RGBColor(0x7A, 0x5B, 0x0B))]
-for i, (said, read, fill, ink) in enumerate(ex):
-    x = 0.7 + i * 3.03
-    card(s, x, 5.2, 2.83, 1.6)
-    text(s, x + 0.25, 5.38, 2.4, 0.6, f"“{said}”", size=14, bold=True)
-    card(s, x + 0.25, 6.08, 2.33, 0.5, fill=fill, line=None, radius=0.5)
-    text(s, x + 0.25, 6.08, 2.33, 0.5, read, size=12.5, bold=True, color=ink, align=PP_ALIGN.CENTER,
-         anchor=MSO_ANCHOR.MIDDLE)
-notes(s, "The first AI part reads the free text. A BERT model trained to find food names, FoodBaseBERT-NER, finds the "
-         "foods; rules read the cue words like allergic, hate and love. For safety, allergies never depend on the "
-         "model alone: a fixed allergen dictionary always checks too. Spelling mistakes are fixed and shown to the "
-         "user, and a sentence the system cannot understand is shown back as a question instead of being guessed.")
-
-# ---------- 8. planner ----------
-s = new_slide("Implementation  ·  AI part 2", "Building the week")
-framed(s, FIG / "fig_4_3_planner.png", 0.55, 1.55, 12.25, 3.0)
-steps = [("Filter", "remove allergens, diet-mode foods and anything blocked"),
-         ("Score", "taste similarity, liked and disliked foods, variety, nutrients"),
-         ("Combine", "2 to 4 foods into a sensible meal (protein, carb, vegetable)"),
-         ("Solve grams", "bounded least squares so each meal fits its share of the targets")]
-for i, (h, b) in enumerate(steps):
-    x = 0.7 + i * 3.03
-    card(s, x, 4.85, 2.83, 1.95)
-    dot(s, x + 0.25, 5.08, 0.45, GREEN, str(i + 1), WHITE, 13)
-    text(s, x + 0.85, 5.1, 1.9, 0.42, h, size=16, bold=True, anchor=MSO_ANCHOR.MIDDLE)
-    text(s, x + 0.25, 5.7, 2.4, 1.0, b, size=13, color=MUTED)
-notes(s, "The planner builds each meal in four steps. It filters out anything unsafe, scores the remaining foods, "
-         "combines two to four foods into a meal that makes sense, and then solves the grams with bounded least "
-         f"squares so the day lands on the targets. A full week takes about {speed} seconds.")
-
-# ---------- 9. feedback ----------
-s = new_slide("Implementation  ·  AI part 3", "Learning from eaten and skipped meals")
-framed(s, FIG / "fig_4_4_feedback.png", 0.55, 1.55, 6.6, 3.0)
-framed(s, FIG / "fig_4_8_meals.png", 7.35, 1.55, 5.45, 5.35)
-bullets(s, 0.75, 4.85, 6.3, 2.0, [
-    ("Eaten", "moves the user's taste vector toward that food"),
-    ("Skipped", "moves it away and adds a penalty for that food and its family"),
-    ("Not marked", "left out, or counted as skipped if the user chooses"),
-], size=14.5, gap=8)
-notes(s, "The third AI part is the feedback loop. Every meal card has Eaten and Skipped. When the user finishes the "
-         "week, eaten foods pull a taste vector toward them and skipped foods push it away, using the same "
-         "embeddings, so similar foods are affected too. There is no model training: it is vector arithmetic on "
-         "pre-trained embeddings, which works from the first week.")
-
 # ---------- 10. implementation ----------
-s = new_slide("Implementation", "Technology, hosting and security")
+s = new_slide("Control zone", "Technology, hosting and security")
 cols = [("Built with", ["Python 3.13, Streamlit", "pandas, NumPy, SciPy", "Hugging Face transformers",
                         "sentence-transformers", "fpdf2 for the PDF"]),
         ("Runs on", ["Docker image on Vercel (Frankfurt)", "Supabase Postgres database", "Supabase Auth for passwords",
                      "SQLite on a PC, no internet needed", "GitHub keep-alive job twice a week"]),
-        ("Kept safe by", ["Row level security on every table", "Sign-in links that expire in 30 days",
-                          "Sign out ends every saved link", "Lock after repeated wrong passwords",
+        ("Kept safe by", ["Row level security on every table", "Sign-in cookie that expires in 7 days",
+                          "Sign out ends every saved sign-in", "Longer locks after wrong passwords",
                           "Secrets only in Vercel settings"])]
 for i, (h, items) in enumerate(cols):
     x = 0.7 + i * 4.03
@@ -401,21 +357,107 @@ text(s, 1.0, 5.75, 11.4, 1.05, [[("One code base  ", {"bold": True, "color": GRE
                                   "SUPABASE_DB_URL, picks the database.", {})]], size=15.5, anchor=MSO_ANCHOR.MIDDLE)
 notes(s, "Everything is free and open: Python and Streamlit, two Hugging Face models, and the USDA data. The live "
          "site is a Docker container on Vercel, with the database and sign-in on Supabase. Security was a "
-         "requirement: row level security blocks Supabase's public API, sign-in links expire and are ended by sign "
-         "out, and repeated wrong passwords lock the account for a while.")
+         "requirement: row level security blocks Supabase's public API, the sign-in cookie expires after 7 days and "
+         "sign out ends it, and each lock after wrong passwords lasts longer than the last.")
 
-# ---------- 11. the app ----------
-s = new_slide("Implementation", "The finished app")
-framed(s, FIG / "fig_4_7_plan.png", 0.55, 1.5, 5.75, 5.45)
-framed(s, FIG / "fig_4_11_nutrients.png", 6.35, 1.5, 6.45, 5.45)
-notes(s, "This is the finished app. The Plan page shows the targets and what the app understood. The Nutrients page "
-         "compares fiber, sodium, calcium and others with daily references. The Shopping, Progress and Profile "
-         "pages are in the demo. I will show all of this live in the demo.")
+# ---------- 6. data ----------
+s = new_slide("Data used", "Data: USDA foods plus 20 Egyptian dishes")
+stat(s, 0.7, 1.75, 2.85, 2.25, "3,184", "USDA SR Legacy foods", "cleaned from 7,793, public domain")
+stat(s, 3.75, 1.75, 2.85, 2.25, "20", "Egyptian dishes", "home recipes built from USDA ingredients", color=ORANGE)
+stat(s, 0.7, 4.2, 2.85, 2.6, "9", "allergen groups", "milk, egg, peanut, tree nut, shellfish, fish, soy, wheat, "
+     "sesame; tagged from food names")
+stat(s, 3.75, 4.2, 2.85, 2.6, "384", "numbers per food", "sentence embedding (all-MiniLM-L6-v2) used for similar "
+     "foods and taste", color=BLUE)
+framed(s, FIG / "fig_3_3_erd.png", 6.8, 1.75, 5.83, 5.05)
+notes(s, "The food data is USDA SR Legacy, cleaned down to 3,184 foods that people actually eat, plus 20 Egyptian "
+         "dishes I wrote as recipes of USDA ingredients, so their nutrients and allergens come from real data. Every "
+         "food has allergen and diet tags and an embedding. On the right is the database design: users, plans, "
+         "plan items, swaps, choices, weights and feedback.")
+
+# ---------- models overview ----------
+s = new_slide("Models used", "The AI behind the plan")
+models = [("1", "FoodBaseBERT-NER", "Hugging Face  ·  BERT", "Finds food names in what the user writes, such as "
+           "\"mushrooms\" or \"shrimp\".", GREEN),
+          ("2", "all-MiniLM-L6-v2", "sentence-transformers", "Turns every food into 384 numbers, so similar foods "
+           "sit close together.", BLUE),
+          ("3", "Bounded least squares", "SciPy optimisation", "Chooses the grams of each food so the meal fits its "
+           "share of the day's targets.", ORANGE),
+          ("4", "Feedback update", "vector arithmetic", "Moves a taste vector toward eaten foods and away from "
+           "skipped ones.", GREEN_DARK)]
+for i, (n, name, kind, what, colr) in enumerate(models):
+    x = 0.7 + i * 3.03
+    card(s, x, 1.75, 2.83, 3.4)
+    dot(s, x + 0.3, 2.05, 0.55, colr, n, WHITE, 16)
+    text(s, x + 0.3, 2.85, 2.3, 0.75, name, size=17, bold=True)
+    text(s, x + 0.3, 3.55, 2.3, 0.35, kind, size=13, bold=True, color=colr)
+    text(s, x + 0.3, 3.95, 2.3, 1.15, what, size=14, color=MUTED)
+card(s, 0.7, 5.4, 11.93, 1.4, fill=MINT, line=None, radius=0.12)
+text(s, 1.0, 5.5, 11.4, 1.2, [[("Plus rules that always run  ", {"bold": True, "color": GREEN}),
+                               ("an allergen dictionary and cue words (allergic, hate, love) sit beside the BERT "
+                                "model. No model is trained on user data, so the system works from week one.", {})]],
+     size=15.5, anchor=MSO_ANCHOR.MIDDLE)
+notes(s, "Four pieces make up the AI. A BERT model trained to find food names reads the free text. A sentence "
+         "embedding model turns every food into 384 numbers, so similar foods are close together. A bounded least "
+         "squares solver picks the grams. And the feedback step moves a taste vector toward eaten foods. Beside the "
+         "BERT model, fixed rules always check for allergens. Nothing is trained on user data. The next three slides "
+         "show each part.")
+
+# ---------- 7. parser ----------
+s = new_slide("Model used  ·  1 of 3", "Understanding what the user writes")
+framed(s, FIG / "fig_4_2_parser.png", 0.7, 1.75, 11.93, 3.2)
+ex = [("I'm allergic to peanuts", "Never included", RGBColor(0xF6, 0xE3, 0xDD), RGBColor(0x8A, 0x3B, 0x24)),
+      ("I don't like mushroms", "Less often  (spelling fixed)", RGBColor(0xEC, 0xEE, 0xEA), INK),
+      ("I love chicken and rice", "More often", MINT, GREEN),
+      ("Cod is not safe for me", "Asks the user to check", RGBColor(0xFB, 0xF4, 0xD9),
+       RGBColor(0x7A, 0x5B, 0x0B))]
+for i, (said, read, fill, ink) in enumerate(ex):
+    x = 0.7 + i * 3.03
+    card(s, x, 5.2, 2.83, 1.6)
+    text(s, x + 0.25, 5.38, 2.4, 0.6, f"“{said}”", size=14, bold=True)
+    card(s, x + 0.25, 6.08, 2.33, 0.5, fill=fill, line=None, radius=0.5)
+    text(s, x + 0.25, 6.08, 2.33, 0.5, read, size=13, bold=True, color=ink, align=PP_ALIGN.CENTER,
+         anchor=MSO_ANCHOR.MIDDLE)
+notes(s, "The first AI part reads the free text. A BERT model trained to find food names, FoodBaseBERT-NER, finds the "
+         "foods; rules read the cue words like allergic, hate and love. For safety, allergies never depend on the "
+         "model alone: a fixed allergen dictionary always checks too. Spelling mistakes are fixed and shown to the "
+         "user, and a sentence the system cannot understand is shown back as a question instead of being guessed.")
+
+# ---------- 8. planner ----------
+s = new_slide("Model used  ·  2 of 3", "Building the week")
+framed(s, FIG / "fig_4_3_planner.png", 0.7, 1.75, 11.93, 2.85)
+steps = [("Filter", "remove allergens, diet-mode foods and anything blocked"),
+         ("Score", "taste similarity, liked and disliked foods, variety, nutrients"),
+         ("Combine", "2 to 4 foods into a sensible meal (protein, carb, vegetable)"),
+         ("Solve grams", "bounded least squares so each meal fits its share of the targets")]
+for i, (h, b) in enumerate(steps):
+    x = 0.7 + i * 3.03
+    card(s, x, 4.85, 2.83, 1.95)
+    dot(s, x + 0.25, 5.08, 0.45, GREEN, str(i + 1), WHITE, 13)
+    text(s, x + 0.85, 5.1, 1.9, 0.42, h, size=16, bold=True, anchor=MSO_ANCHOR.MIDDLE)
+    text(s, x + 0.25, 5.7, 2.4, 1.0, b, size=14, color=MUTED)
+notes(s, "The planner builds each meal in four steps. It filters out anything unsafe, scores the remaining foods, "
+         "combines two to four foods into a meal that makes sense, and then solves the grams with bounded least "
+         f"squares so the day lands on the targets. A full week takes about {speed} seconds.")
+
+# ---------- 9. feedback ----------
+s = new_slide("Model used  ·  3 of 3", "Learning from eaten and skipped meals")
+framed(s, FIG / "fig_4_4_feedback.png", 0.7, 1.75, 6.4, 2.9)
+framed(s, FIG / "fig_4_8_meals.png", 7.3, 1.75, 5.33, 5.05)
+card(s, 0.7, 4.85, 6.4, 1.95)
+bullets(s, 1.0, 5.07, 5.85, 1.6, [
+    ("Eaten", "moves the user's taste vector toward that food"),
+    ("Skipped", "moves it away and adds a penalty for that food and its family"),
+    ("Not marked", "left out, or counted as skipped if the user chooses"),
+], size=14.5, gap=8)
+notes(s, "The third AI part is the feedback loop. Every meal card has Eaten and Skipped. When the user finishes the "
+         "week, eaten foods pull a taste vector toward them and skipped foods push it away, using the same "
+         "embeddings, so similar foods are affected too. There is no model training: it is vector arithmetic on "
+         "pre-trained embeddings, which works from the first week.")
 
 # ---------- 12. testing ----------
-s = new_slide("Testing", "How it was tested")
+s = new_slide("Results", "How it was tested")
 stat(s, 0.7, 1.75, 2.85, 2.3, TESTS, "automated tests", "pytest, run on SQLite and on Postgres")
-stat(s, 3.75, 1.75, 2.85, 2.3, "12", "evaluation parts", "one script measures accuracy, safety, learning, speed",
+stat(s, 3.75, 1.75, 2.85, 2.3, "12", "evaluation parts", "one script: accuracy, safety, learning, speed",
      color=BLUE)
 stat(s, 0.7, 4.25, 2.85, 2.55, "24", "simulated testers", "4 weeks each, clicking every feature", color=ORANGE)
 stat(s, 3.75, 4.25, 2.85, 2.55, "32", "hand-labelled sentences", "plus 141 new wordings in 3 sets")
@@ -425,7 +467,7 @@ bullets(s, 7.15, 2.5, 5.2, 4.2, [
     ("Unit", "calculator, parser, planner, feedback, shopping, nutrients, PDF"),
     ("App", "every page through Streamlit's AppTest: sign up, plan, swap, eaten and skipped, finish week"),
     ("Database", "the same tests on a throwaway Postgres in Docker"),
-    ("Security", "expired and tampered sign-in links, sign out, lockout"),
+    ("Security", "expired and tampered sign-ins, sign out, longer locks"),
     ("Manual", "every page at laptop and phone widths, light and dark"),
 ], size=15, gap=12)
 notes(s, f"Testing was at three levels. {TESTS} automated tests cover every module and every page, and they run twice: "
@@ -435,11 +477,12 @@ notes(s, f"Testing was at three levels. {TESTS} automated tests cover every modu
 
 # ---------- 13. results: accuracy and safety ----------
 s = new_slide("Results", "Accurate targets, zero allergens served")
-stat(s, 0.7, 1.75, 2.85, 2.4, cal[0], "mean calorie error", f"{cal[3]} of days within ±10%")
-stat(s, 3.75, 1.75, 2.85, 2.4, prot[0], "mean protein error", f"{prot[3]} of days within ±10%", color=BLUE)
-stat(s, 6.8, 1.75, 2.85, 2.4, allergen_items, "allergens served", f"in {items_served} food items for 20 users with "
+stat(s, 0.7, 1.75, 2.84, 2.4, cal[0], "off the calorie target", f"average per day; {cal[3]} of days within ±10%")
+stat(s, 3.73, 1.75, 2.84, 2.4, prot[0], "off the protein target", f"average per day; {prot[3]} of days within ±10%",
+     color=BLUE)
+stat(s, 6.76, 1.75, 2.84, 2.4, allergen_items, "allergens served", f"in {items_served} food items for 20 users with "
      "1 to 3 allergies", color=ORANGE)
-stat(s, 9.85, 1.75, 2.78, 2.4, f"{speed} s", "per weekly plan", "after the models are loaded")
+stat(s, 9.79, 1.75, 2.84, 2.4, f"{speed} s", "per weekly plan", "after the models are loaded")
 cd = CategoryChartData()
 cd.categories = ["Calories", "Protein", "Carbs", "Fat"]
 cd.add_series("Days within ±10% of target", [pct(row(m)[3]) for m in ["Calories", "Protein", "Carbs", "Fat"]])
@@ -459,7 +502,7 @@ ch.chart_title.text_frame.text = "Days within ±10% of target (30 users × 7 day
 ch.chart_title.text_frame.paragraphs[0].runs[0].font.size = Pt(13)
 ch.chart_title.text_frame.paragraphs[0].runs[0].font.bold = True
 ch.chart_title.text_frame.paragraphs[0].runs[0].font.name = FONT
-notes(s, f"Across 30 random users and 210 days, the mean calorie error is {cal[0]} and {cal[3]} of days are within ten "
+notes(s, f"Across 30 random users and 210 days, a day is on average only {cal[0]} away from its calorie target, and {cal[3]} of days are within ten "
          f"percent. For 20 users with allergies, {items_served} food items were served and {allergen_items} contained "
          f"a stated allergen. A week takes about {speed} seconds.")
 
@@ -488,7 +531,7 @@ stat(s, 9.0, 1.75, 3.63, 2.45, f"+{gain}", "points of meals eaten", "weeks 2 to 
 card(s, 9.0, 4.4, 3.63, 2.4)
 text(s, 9.3, 4.6, 3.1, 2.1, [[("Simulated users ", {"bold": True}), ("with a hidden dislike (beef and lamb, eggs, "
                               "or fish). Mean of 3 dislikes × 3 runs. Real people may behave differently.",
-                              {"color": MUTED})]], size=13)
+                              {"color": MUTED})]], size=14)
 notes(s, "To test learning I used simulated users who secretly dislike one food family and skip it. Without feedback "
          f"they keep eating about {round(sum(fb['no feedback']) / 4)} percent of meals. With feedback the share jumps "
          f"in week 2 and stays near {round(sum(fb['with feedback'][1:]) / 3)} percent. These are simulated users, so "
@@ -519,11 +562,54 @@ stat(s, 9.0, 1.75, 3.63, 2.45, f"{nut['Calcium'][1]:.0f}%", "of days meet calciu
 card(s, 9.0, 4.4, 3.63, 2.4)
 text(s, 9.3, 4.6, 3.1, 2.1, [[("84 planned days, ", {"bold": True}), ("same users and seeds for both versions. "
                               "Sodium and saturated fat count as on target when under their limits.",
-                              {"color": MUTED})]], size=13)
+                              {"color": MUTED})]], size=14)
 notes(s, "Hitting calories is not enough, so the planner also scores fiber, calcium, iron, potassium, sodium and "
          "saturated fat. Compared with a macros-only planner on the same users, every nutrient improves. Calcium was "
          f"the weakest; after tuning it is met on {nut['Calcium'][1]:.0f} percent of days, without raising the macro "
          "error much.")
+
+# ---------- 11. the app ----------
+s = new_slide("Screens", "The plan and the nutrients")
+framed(s, FIG / "fig_4_7_plan.png", 0.7, 1.75, 5.865, 5.05)
+framed(s, FIG / "fig_4_11_nutrients.png", 6.765, 1.75, 5.865, 5.05)
+notes(s, "This is the finished app. The Plan page shows the targets and what the app understood. The Nutrients page "
+         "compares fiber, sodium, calcium and others with daily references. The next slide shows the Shopping and "
+         "Progress pages, and I will show all of them live in the demo.")
+
+# ---------- screens 2 ----------
+s = new_slide("Screens", "Shopping list and progress")
+framed(s, FIG / "fig_4_12_shopping.png", 0.7, 1.75, 5.865, 5.05)
+framed(s, FIG / "fig_4_13_progress.png", 6.765, 1.75, 5.865, 5.05)
+notes(s, "The Shopping page adds up the week's foods into one list with amounts, which the user can tick off; the ticks are saved with the week. The "
+         "Progress page logs weight, shows the trend, and is where the user finishes the week so the next plan "
+         "learns from it.")
+
+# ---------- challenges ----------
+s = new_slide("Challenges", "What was hard, and how it was solved")
+chal = [("Allergies must never slip through", "The BERT model can miss a food, so a fixed allergen dictionary "
+         "always checks too, and unclear sentences are asked back."),
+        ("Real foods, exact targets", "Bounded least squares, with portion limits for each food, fits every meal "
+         "to its share of the day."),
+        ("Calcium was often too low", f"Nutrient-aware scoring raised the days that meet calcium from "
+         f"{nut['Calcium'][0]:.0f}% to {nut['Calcium'][1]:.0f}%."),
+        ("Egyptian dishes are not in USDA", "20 home recipes written from USDA ingredients, so nutrients and "
+         "allergens come from real data."),
+        ("Spelling mistakes and odd wording", "A spelling fixer that shows its correction; a sentence it cannot "
+         "read is shown back as a question."),
+        ("Free hosting goes to sleep", "A GitHub job keeps Supabase awake twice a week; the first visit after a "
+         "quiet spell still takes 30 to 45 seconds.")]
+for i, (h, b) in enumerate(chal):
+    col, r = i % 3, i // 3
+    x, y = 0.7 + col * 4.03, 1.75 + r * 2.6
+    card(s, x, y, 3.83, 2.4)
+    text(s, x + 0.3, y + 0.22, 3.2, 0.3, "CHALLENGE", size=11, bold=True, color=ORANGE)
+    text(s, x + 0.3, y + 0.5, 3.25, 0.7, h, size=16, bold=True)
+    text(s, x + 0.3, y + 1.0, 3.25, 1.3, [[("Solved  ", {"bold": True, "color": GREEN}), (b, {})]], size=14.5,
+         color=MUTED)
+notes(s, "These were the main challenges. Safety came first: the model alone could miss an allergen, so a fixed "
+         "dictionary always checks too. Hitting exact targets with real foods needed an optimiser. Calcium was the "
+         "weakest nutrient until the planner scored nutrients too. Egyptian dishes had to be written as recipes. "
+         "Spelling mistakes are fixed and shown. And free hosting sleeps, so a keep-alive job runs twice a week.")
 
 # ---------- 16. limitations ----------
 s = new_slide("Conclusion", "Limitations and further work")
@@ -555,7 +641,7 @@ notes(s, "I want to be honest about the limits. The learning numbers use simulat
 s = new_slide("Conclusion", "What NutriPlan AI shows", dark=True)
 take = [(allergen_items, "Safe by design", f"allergens served in {items_served} items; allergies never rely on "
                                             "the model alone"),
-        (cal[0], "Accurate", f"mean calorie error; {cal[3]} of days within ±10% of target"),
+        (f"{cal[0]} off", "Accurate", f"average daily gap from the calorie target; {cal[3]} of days within ±10%"),
         (f"+{gain}", "Learns", "points of meals eaten after one week of feedback (simulated users)")]
 for i, (v, h, b) in enumerate(take):
     x = 0.7 + i * 4.03

@@ -143,6 +143,8 @@ def test_app_setting_and_arabic(tmp_path, monkeypatch):
     from src import db
     from streamlit.testing.v1 import AppTest
     monkeypatch.setenv("NUTRI_DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.init_db()  # the app sets up its database once per server, so a fresh test database is set up here
     at = AppTest.from_file("../app.py", default_timeout=180).run()
     at.radio[0].set_value("New user").run()
     at.checkbox(key="pf_consent").check()

@@ -59,7 +59,7 @@ Meals, Entrees, and Side Dishes       56
 Breakfast Cereals                     23
 Egyptian Dishes                       20
 
-Allergen tags: milk=718, egg=304, peanut=56, tree_nut=100, shellfish=50, fish=55, soy=83, wheat=588, sesame=29, gluten=595
-Allergen-free foods: 1870
+Allergen tags: milk=716, egg=304, peanut=56, tree_nut=100, shellfish=50, fish=55, soy=83, wheat=588, sesame=29, gluten=595
+Allergen-free foods: 1872
 Vegetarian: 2248, contains pork: 238, contains alcohol: 2
 Foods using a real household portion: 3146

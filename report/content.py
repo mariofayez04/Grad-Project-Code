@@ -551,10 +551,10 @@ CHAPTERS = [
         Fig("fig_4_7_code_health_upgrade.png", "Figure 4-17", "Health wording overrules softer labels (src/parser.py)"),
         P("**Security.** Online, Supabase Auth checks the email and password, and the application keeps "
           "only the account's identifier; on a PC, passwords are salted PBKDF2-SHA256 hashes with 200,000 rounds. Five wrong passwords "
-          "lock an account for five minutes, and an unknown email gives the same message as a wrong password. Row level security keeps "
-          "every table away from Supabase's public interface. A signed link keeps the user signed in after a reload until it expires after 30 days or the user signs out; another "
+          "lock an account for five minutes, then longer, and an unknown email gives the same message as a wrong password. Row level security keeps "
+          "every table away from Supabase's public interface. A signed cookie keeps the user signed in after a reload until it expires after 7 days or at sign-out; another "
           "user's number alone opens nothing. New users must agree to how their data is used. Delete my account asks for the "
-          "password, then removes the account and all its data."),
+          "password, then removes the account and its data."),
     ]},
     {"heading": "4.3 Testing", "blocks": [
         P("Testing methods were chosen to suit each risk, as Table 4-4 shows. The results are presented in Chapter 5."),
@@ -562,7 +562,7 @@ CHAPTERS = [
               ["Method", "What it checks", "How"],
               [["Unit tests", "Formulas, parser, allergen tags, portions, learning", "pytest, against hand-calculated values and hand-labeled cases"],
                ["Integration tests", "Complete flows through the interface", "Streamlit's test tool: sign up, plan, swap, finish a week"],
-               ["Security tests", "Password handling and private links", "Wrong passwords, locking, altered links, stored values"],
+               ["Security tests", "Password handling and sign-in cookies", "Wrong passwords, locking, altered cookies, stored values"],
                ["Database tests", "SQLite and PostgreSQL give the same behavior", "The whole test suite run on both databases"],
                ["Parser tests", "Wording the rules were not built on", "New sentences, including a set scored only once"],
                ["Simulated testers", "Weeks of use, safety and learning", "24 scripted users on a throwaway database"],
@@ -585,7 +585,7 @@ CHAPTERS = [
     ]},
     {"heading": "5.1 Findings", "blocks": [
         P("The main product is a working web application, available on a PC and on a hosted site where sign-up and sign-in were "
-          "confirmed by hand. All 317 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
+          "confirmed by hand. All 344 automated tests pass, on both SQLite and PostgreSQL. Fig. 5-1 shows a run of the test suite."),
         Fig("fig_5_0_tests.png", "Figure 5-1", "A run of the automated test suite"),
         H3("5.1.1 Experimental Results"),
         P("**Accuracy.** Table 5-1 shows how close planned days came to their targets for 30 random users over 7 days. Calories had a mean "

@@ -101,6 +101,8 @@ def test_simulation_learns_hidden_dislike(foods, emb):
 def test_app_finish_week(tmp_path, monkeypatch):
     """Tick a meal, press 'Finish week' -> a week 2 plan exists and week 1 is finished."""
     monkeypatch.setenv("NUTRI_DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db.init_db()  # the app sets up its database once per server, so a fresh test database is set up here
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file("../app.py", default_timeout=180).run()
     at.radio[0].set_value("New user").run()

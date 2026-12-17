@@ -138,7 +138,8 @@ MIGRATIONS = {"users": {"meals_per_day": "INTEGER NOT NULL DEFAULT 4", "health_m
                         "egyptian_dishes": "TEXT NOT NULL DEFAULT 'sometimes'", "pin_hash": "TEXT", "pin_salt": "TEXT", "failed_logins": "INTEGER NOT NULL DEFAULT 0",
                         "locked_until": "TEXT", "consented_at": "TEXT",
                         "allergies": "TEXT", "email": "TEXT", "auth_id": "TEXT", "password_hash": "TEXT",
-                        "password_salt": "TEXT", "session_version": "INTEGER NOT NULL DEFAULT 0"}}
+                        "password_salt": "TEXT", "session_version": "INTEGER NOT NULL DEFAULT 0"},
+              "plans": {"shopping_ticked": "TEXT NOT NULL DEFAULT '[]'"}}
 TABLES = ["users", "plans", "plan_items", "swaps", "choices", "weights", "surveys"]
 # Made after the columns exist (an older database gets them from MIGRATIONS first). Emails are stored in lower case.
 INDEXES = ["CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)",
@@ -151,7 +152,17 @@ INDEXES = ["CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)",
 PIN_RE = re.compile(r"^\d{4,8}$")    # older profiles signed in with a 4 to 8 digit PIN
 HASH_ITERATIONS = 200_000  # PBKDF2 rounds: slow to brute-force a stolen database
 MAX_FAILED_LOGINS = 5      # wrong passwords in a row before the account is locked
-LOCK_MINUTES = 5
+LOCK_MINUTES = 5           # the first lock; every further lock is twice as long
+MAX_LOCK_MINUTES = 24 * 60
+
+
+def lock_minutes(failed):
+    """How long to lock the account after `failed` wrong passwords in a row (0 = no lock). The count goes on across
+    locks, so each lock is twice as long as the one before: 5 tries, 5 minutes; 5 more, 10 minutes; then 20, 40 ...
+    up to a day. Only a right password starts the count again."""
+    if failed < MAX_FAILED_LOGINS or failed % MAX_FAILED_LOGINS:
+        return 0
+    return min(LOCK_MINUTES * 2 ** (failed // MAX_FAILED_LOGINS - 1), MAX_LOCK_MINUTES)
 
 
 def db_path():
@@ -416,21 +427,35 @@ def _matches(secret, row, prefix):
     return bool(stored and salt and hmac.compare_digest(_hash_secret(secret or "", salt), stored))
 
 
+def _login_row(ident):
+    """The users row a sign-in names: by email, or (older profiles on this computer) by name and no email."""
+    with connect() as con:
+        if "@" in ident:
+            return con.execute("SELECT * FROM users WHERE email = ?", (auth.normalize_email(ident),)).fetchone()
+        return con.execute("SELECT * FROM users WHERE lower(name) = lower(?) AND email IS NULL ORDER BY id",
+                           (ident,)).fetchone()
+
+
+def minutes_locked(email):
+    """Whole minutes until a locked account can sign in again (0 if it isn't locked)."""
+    row = _login_row((email or "").strip())
+    if row is None or not row["locked_until"]:
+        return 0
+    left = (datetime.fromisoformat(row["locked_until"]) - datetime.now()).total_seconds()
+    return max(0, -(-int(left) // 60))
+
+
 def verify_login(email, password):
     """Check a sign-in. Returns (status, user_id), status one of:
       "ok"           right email and password
       "wrong"        unknown email or wrong password (not told apart)
-      "locked"       too many wrong passwords in a row; try again in LOCK_MINUTES
+      "locked"       too many wrong passwords in a row; minutes_locked(email) says for how long
       "needs_email"  a profile from before email sign-in, found by its name and PIN: it must add an email and a password
+                     (a profile with neither an email nor a PIN can't be signed in to: "wrong")
       "no_profile"   (live site) Supabase knows this email and password, but no profile was saved for it
     May raise AuthError when Supabase Auth can't be reached."""
     ident = (email or "").strip()
-    with connect() as con:
-        if "@" in ident:
-            row = con.execute("SELECT * FROM users WHERE email = ?", (auth.normalize_email(ident),)).fetchone()
-        else:  # older profiles on this computer sign in once with their name and PIN
-            row = con.execute("SELECT * FROM users WHERE lower(name) = lower(?) AND email IS NULL ORDER BY id",
-                              (ident,)).fetchone()
+    row = _login_row(ident)
     if row is None:
         if "@" in ident and auth.uses_supabase() and auth.sign_in(ident, password):
             return "no_profile", None
@@ -438,15 +463,18 @@ def verify_login(email, password):
     if row["locked_until"] and datetime.fromisoformat(row["locked_until"]) > datetime.now():
         return "locked", None
     if row["email"] is None:
-        ok = row["pin_hash"] is None or (PIN_RE.match(password or "") and _matches(password, row, "pin"))
+        # A profile from before PINs has no secret at all: its name alone must not open it (anyone could type the
+        # name, add their own email and take the profile over). Only a PIN that matches lets it move to email sign-in.
+        ok = bool(PIN_RE.match(password or "") and _matches(password, row, "pin"))
     elif row["auth_id"]:
         ok = auth.uses_supabase() and auth.sign_in(row["email"], password) == row["auth_id"]
     else:
         ok = _matches(password, row, "password")
     failed = 0 if ok else row["failed_logins"] + 1
-    locked = (datetime.now() + timedelta(minutes=LOCK_MINUTES)).isoformat(timespec="seconds") if failed >= MAX_FAILED_LOGINS else None
-    with connect() as con:
-        con.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?", (0 if locked else failed, locked, row["id"]))
+    minutes = lock_minutes(failed)
+    locked = (datetime.now() + timedelta(minutes=minutes)).isoformat(timespec="seconds") if minutes else None
+    with connect() as con:  # the count is kept when the account locks, so the next lock is longer
+        con.execute("UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?", (failed, locked, row["id"]))
     if ok:
         return ("needs_email" if row["email"] is None else "ok"), row["id"]
     return ("locked" if locked else "wrong"), None
@@ -494,7 +522,7 @@ def _secret():
     return bytes.fromhex(path.read_text(encoding="utf-8").strip())
 
 
-SESSION_DAYS = 30  # a sign-in link stops working after this many days
+SESSION_DAYS = 7  # a sign-in stops working after this many days (sign in again after a week)
 
 
 def _session_row(user_id):
@@ -511,8 +539,8 @@ def _sign(user_id, row, stamp, expires):
 
 
 def session_token(user_id, now=None):
-    """Signed value put in the page URL (t=expiry.signature) so a reload keeps you signed in, so nobody can open a
-    profile by just typing ?user=ID. It depends on the account's sign-in details (new ones end old links), on its
+    """Signed value (expiry.signature) kept in the browser's sign-in cookie so a reload keeps you signed in, and so
+    nobody can open a profile by just knowing its id. It depends on the account's sign-in details (new ones end old links), on its
     session version (signing out ends every link) and on an expiry date (SESSION_DAYS). None for a profile nobody can
     sign in to."""
     row, stamp = _session_row(user_id)
@@ -571,6 +599,23 @@ def save_plan(user_id, plan, targets, prefs, seed=None, taste_vector=None):
             [(plan_id, int(r.day_index), r.day, r.slot, int(r.fdc_id), r.name, float(r.grams), float(r.calories),
               float(r.protein_g), float(r.carbs_g), float(r.fat_g)) for r in rows.itertuples()])
         return plan_id
+
+
+def replace_plan(plan_id, plan, targets, prefs, seed=None, taste_vector=None):
+    """Put a new WeekPlan into an existing (unfinished) plan: same id and week number, new targets, foods and
+    answers. Used when the person rebuilds this week (new profile, new weight, new allergies). Only "Finish week"
+    starts a new week. Swaps, choices and the rating of the week stay: they are still what the person told us."""
+    with connect() as con:
+        # a rebuilt week has a new shopping list, so the old ticks go too
+        con.execute("UPDATE plans SET seed = ?, targets_json = ?, prefs_json = ?, taste_vector = ?, shopping_ticked = '[]' WHERE id = ?",
+                    (seed, json.dumps(asdict(targets)), json.dumps(prefs.summary()),
+                     None if taste_vector is None else np.asarray(taste_vector, dtype=np.float32).tobytes(), plan_id))
+        con.execute("DELETE FROM plan_items WHERE plan_id = ?", (plan_id,))
+        con.executemany(
+            "INSERT INTO plan_items (plan_id, day_index, day, slot, fdc_id, name, grams, calories, protein_g, carbs_g, fat_g) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(plan_id, int(r.day_index), r.day, r.slot, int(r.fdc_id), r.name, float(r.grams), float(r.calories),
+              float(r.protein_g), float(r.carbs_g), float(r.fat_g)) for r in plan.to_dataframe().itertuples()])
 
 
 def latest_plan(user_id):
@@ -747,6 +792,21 @@ def pilot_data():
         n_plans = con.execute("SELECT COUNT(*) AS n FROM plans").fetchone()["n"]
     return {"users": n_users, "plans": n_plans, "items": items, "surveys": surveys, "swaps": swaps, "choices": choices,
             "weights": weights}
+
+
+def shopping_ticks(plan_id):
+    """Shopping-list items ticked as bought for this plan, kept in the database so they survive closing the page."""
+    with connect() as con:
+        row = con.execute("SELECT shopping_ticked FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    return set(json.loads(row["shopping_ticked"] or "[]")) if row else set()
+
+
+def set_shopping_tick(plan_id, item, ticked):
+    """Tick (or untick) one shopping-list item of a plan."""
+    items = shopping_ticks(plan_id)
+    items = items | {item} if ticked else items - {item}
+    with connect() as con:
+        con.execute("UPDATE plans SET shopping_ticked = ? WHERE id = ?", (json.dumps(sorted(items)), plan_id))
 
 
 def mark_plan_finished(plan_id):

@@ -73,7 +73,7 @@ SEARCH_WORD_BONUS = 0.3    # typed search: bonus when every typed word is in the
 
 # Food names whose first word is a family ("Beans, kidney"): the title reads "Kidney beans".
 NAME_FIRST_SECOND = {"oil", "beans", "rice", "cheese", "yogurt", "milk", "peppers", "squash", "melons", "peas", "pasta"}
-NAME_SECOND_ONLY = {"nuts", "seeds", "cereals", "cereals ready-to-eat"}
+NAME_SECOND_ONLY = {"nuts", "seeds", "cereals", "cereals ready-to-eat", "fish", "crustaceans", "mollusks"}
 
 DESSERT_RE = r"cake|pie\b|cookie|doughnut|danish|pastr|brownie|sweet roll|frosting|icing|crust|cobbler|eclair|cream puff|strudel|tart\b"
 NOT_A_SIDE_RE = (r"chips|fries|french fried|hash brown|stuffing|crouton|cracker|pretzel|puffs|flour|starch|syrup|sauce|"
@@ -288,13 +288,34 @@ def display_name(description):
     return embed_text(description)
 
 
+def _oil_blend(parts):
+    """'Oil, corn, peanut, and olive' -> ('Corn, peanut and olive oil', ''): a blend is named by all its oils, not just
+    the first (the title must not hide the peanut oil). One-word parts before the 'and ...' part are oils too;
+    longer ones ('salad or cooking') stay in the details. None if the name is not a blend."""
+    last = next((i for i in range(2, len(parts)) if parts[i].lower().startswith("and ")), None)
+    if last is None:
+        return None
+    kinds = [parts[1]] + [p for p in parts[2:last] if " " not in p] + [parts[last][4:].strip()]
+    rest = [p for p in parts[2:last] if " " in p] + parts[last + 1:]
+    title = (", ".join(kinds[:-1]) + " and " + kinds[-1]) if len(kinds) > 2 else " and ".join(kinds)
+    return title[:1].upper() + title[1:] + " oil", ", ".join(rest)
+
+
 def split_name(name):
     """'Beans, kidney, cooked, boiled' -> ('Kidney beans', 'cooked, boiled'): a short title and the details."""
     parts = [p.strip() for p in name.split(",") if p.strip()]
     first = parts[0]
+    if first.lower() == "oil" and len(parts) > 2:
+        blend = _oil_blend(parts)
+        if blend:
+            return blend
+    if first.lower() == "oil" and len(parts) == 2 and parts[1].lower().endswith(" butter"):
+        return parts[1][:1].upper() + parts[1][1:], ""          # 'Oil, cocoa butter' -> 'Cocoa butter'
     if len(parts) > 1 and first.lower() in NAME_SECOND_ONLY:
         return parts[1][:1].upper() + parts[1][1:], ", ".join(parts[2:])
     if len(parts) > 1 and first.lower() in NAME_FIRST_SECOND:
+        if first.lower() in parts[1].lower():  # 'Milk, buttermilk' -> 'Buttermilk', not 'Buttermilk milk'
+            return parts[1][:1].upper() + parts[1][1:], ", ".join(parts[2:])
         return f"{parts[1][:1].upper() + parts[1][1:]} {first.lower()}", ", ".join(parts[2:])
     return first, ", ".join(parts[1:])
 
@@ -661,7 +682,10 @@ def suggest_substitutes(fdc_id, allowed_foods, embeddings, k=5, slot=None, exclu
     With `slot`, candidates must fill the same component of that meal (e.g. a lunch protein, not a sausage).
     `exclude_bases`: base foods already in the meal. k=None returns every candidate, best first."""
     foods = allowed_foods.reset_index(drop=True)
-    row = embeddings.foods.loc[embeddings.foods["fdc_id"] == fdc_id].iloc[0]
+    match = embeddings.foods.loc[embeddings.foods["fdc_id"] == fdc_id]
+    if match.empty:  # a food no longer in the food table (e.g. a plan from before a data update): nothing to suggest
+        return foods.iloc[0:0].assign(similarity=[])
+    row = match.iloc[0]
     foods = foods[(foods["fdc_id"] != fdc_id) & (foods["base_name"] != row["base_name"]) & ~foods["base_name"].isin(exclude_bases)]
     component = component_of(row, slot) if slot else None
     cands = (component_foods(foods, component) if component else foods[foods["meal_role"] == row["meal_role"]]).copy()
@@ -699,20 +723,43 @@ def _sized_item(r, calories, component, scale=1.0):
 
 
 def _swap_context(fdc_id, slot, embeddings):
-    row = embeddings.foods.loc[embeddings.foods["fdc_id"] == fdc_id].iloc[0]
+    """(food row, component it fills), or (None, None) for a food no longer in the food table."""
+    match = embeddings.foods.loc[embeddings.foods["fdc_id"] == fdc_id]
+    if match.empty:
+        return None, None
+    row = match.iloc[0]
     return row, component_of(row, slot) or Component("any", (row["meal_role"],))
 
 
-def swap_options(fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=SWAP_LIST_SIZE, daily_kcal=None):
+def item_sodium(item, foods):
+    """Sodium (mg) of a sized MealItem, from the food table."""
+    per100 = foods.loc[foods["fdc_id"] == item.fdc_id, "sodium_mg"]
+    return float(per100.iloc[0]) * item.grams / 100 if len(per100) else 0.0
+
+
+def _within_day(items, calories, foods, sodium_room):
+    """Order replacements: those that keep the meal's calories and fit the sodium left for the day come first.
+    Portions are limited, so a light food may not reach the calories it replaces; a salty food may take the day over
+    its sodium limit (sodium_room = mg left after taking the old food out; None = no check). Keeps the ranking otherwise."""
+    def key(i):
+        off_kcal = abs(i.calories - calories) > SWAP_CALORIE_MARGIN * calories
+        salty = sodium_room is not None and item_sodium(i, foods) > sodium_room
+        return (salty, off_kcal)
+    return sorted(items, key=key)
+
+
+def swap_options(fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=SWAP_LIST_SIZE, daily_kcal=None,
+                 sodium_room=None):
     """Ranked replacements (MealItems) for one food of a meal, one per base food, sized to keep its calories.
     daily_kcal: the person's daily target, for the same portion limits as their plan.
+    sodium_room: sodium (mg) the day can still take in place of this food; saltier options come last.
     The app shows them a few at a time ("Show more options")."""
-    subs = suggest_substitutes(fdc_id, allowed_foods, embeddings, None, slot, exclude_bases)
     _, component = _swap_context(fdc_id, slot, embeddings)
+    if component is None:
+        return []
+    subs = suggest_substitutes(fdc_id, allowed_foods, embeddings, None, slot, exclude_bases)
     items = [_sized_item(r, calories, component, portion_scale(daily_kcal)) for r in _diverse(subs, 3 * k).itertuples()]
-    # Portions are limited, so a light food may not reach the calories it replaces: it comes after the foods that do.
-    items.sort(key=lambda i: abs(i.calories - calories) > SWAP_CALORIE_MARGIN * calories)  # keeps the ranking otherwise
-    return items[:k]
+    return _within_day(items, calories, allowed_foods, sodium_room)[:k]
 
 
 def servable_foods(foods):
@@ -724,7 +771,8 @@ def servable_foods(foods):
     return foods[foods["fdc_id"].isin(ids)]
 
 
-def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=3, daily_kcal=None):
+def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclude_bases=(), k=3, daily_kcal=None,
+                sodium_room=None):
     """Replacements matching what the user typed (e.g. 'brown rice'), ranked by embedding similarity to the text.
     Only foods of the same kind (meal role) are searched, so the meal keeps its shape and macros stay close.
     Returns (items, best_similarity)."""
@@ -732,6 +780,8 @@ def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclud
     from src.parser import normalize_term, term_regex
 
     row, component = _swap_context(fdc_id, slot, embeddings)
+    if component is None:
+        return [], 0.0
     cands = servable_foods(allowed_foods)
     cands = cands[cands["meal_role"].isin(component.roles) & (cands["fdc_id"] != fdc_id)
                   & ~cands["base_name"].isin(exclude_bases)].copy()
@@ -743,7 +793,10 @@ def search_swap(query, fdc_id, slot, calories, allowed_foods, embeddings, exclud
     cands["similarity"] = sims + SEARCH_WORD_BONUS * words
     cands = cands.sort_values("similarity", ascending=False)
     scale = portion_scale(daily_kcal)
-    return [_sized_item(r, calories, component, scale) for r in _diverse(cands, k).itertuples()], float(cands["similarity"].iloc[0])
+    items = [_sized_item(r, calories, component, scale) for r in _diverse(cands, k).itertuples()]
+    # What was typed decides the order; only a food that takes the day over its sodium limit moves to the end.
+    salty = lambda i: sodium_room is not None and item_sodium(i, allowed_foods) > sodium_room
+    return sorted(items, key=salty), float(cands["similarity"].iloc[0])
 
 
 def generate_week_plan(profile, foods=None, embeddings=None, taste_vector=None, food_penalties=None, seed=None):

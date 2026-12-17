@@ -279,3 +279,46 @@ def test_skipped_foods_get_no_nutrient_bonus(foods, emb):
     skipped = MealPlanner(allowed, emb, None, {f: 0.8 for f in dairy}, 3, nutrition=targets)
     count = lambda pl: pl.plan_week(targets).to_dataframe()["fdc_id"].isin(dairy).sum()
     assert count(skipped) < count(plain) / 3
+
+
+# --- swaps: a food missing from the table, and the day's sodium limit ---------------------------------------------
+def test_swap_of_a_food_missing_from_the_table_gives_no_options(foods, emb):
+    """A plan can hold a food the food table no longer has (a data update): swapping it offers nothing, no crash."""
+    missing = int(foods["fdc_id"].max()) + 1
+    assert suggest_substitutes(missing, foods, emb).empty
+    assert swap_options(missing, "lunch", 300.0, foods, emb) == []
+    assert search_swap("rice", missing, "lunch", 300.0, foods, emb) == ([], 0.0)
+
+
+def test_swaps_that_take_the_day_over_its_sodium_limit_come_last(foods, emb):
+    """With little sodium left in the day, the salty replacements move to the end; the order is kept otherwise."""
+    from src.planner import item_sodium
+    allowed, _ = apply_to_foods(foods, parse_preferences(""))
+    bread = foods.loc[foods["description"].str.contains(r"^Bread, white.*toasted"), "fdc_id"].iloc[0]
+    free = swap_options(bread, "lunch", 276.0, allowed, emb)
+    room = sorted(item_sodium(o, allowed) for o in free)[len(free) // 2]      # about half the options fit
+    tight = swap_options(bread, "lunch", 276.0, allowed, emb, sodium_room=room)
+    salty = [item_sodium(o, allowed) > room for o in tight]
+    assert any(salty) and not all(salty)
+    assert salty == sorted(salty)                                          # every fitting option before any salty one
+    fits = [o.fdc_id for o in free if item_sodium(o, allowed) <= room]
+    assert [o.fdc_id for o in tight if item_sodium(o, allowed) <= room] == fits  # same ranking among those that fit
+    items, _ = search_swap("bread", bread, "lunch", 276.0, allowed, emb, k=6, sodium_room=0)
+    assert all(item_sodium(i, allowed) > 0 for i in items)                 # nothing fits: the typed order is kept
+
+
+@pytest.mark.parametrize("name, title, details", [
+    ("Oil, corn, peanut, and olive", "Corn, peanut and olive oil", ""),          # a blend shows every oil in it
+    ("Oil, corn and canola", "Corn and canola oil", ""),
+    ("Oil, soybean, salad or cooking, and cottonseed", "Soybean and cottonseed oil", "salad or cooking"),
+    ("Oil, olive, salad or cooking", "Olive oil", "salad or cooking"),
+    ("Oil, cocoa butter", "Cocoa butter", ""),
+    ("Fish, salmon, Atlantic, raw", "Salmon", "Atlantic, raw"),                   # not "Fish"
+    ("Crustaceans, crab, blue, canned", "Crab", "blue, canned"),                  # not "Crustaceans"
+    ("Mollusks, clam, canned", "Clam", "canned"),                                 # not "Mollusks"
+    ("Milk, buttermilk, fluid, cultured, lowfat", "Buttermilk", "fluid, cultured, lowfat"),  # not "Buttermilk milk"
+    ("Cheese, cottage, lowfat", "Cottage cheese", "lowfat"),
+])
+def test_food_titles(name, title, details):
+    from src.planner import split_name
+    assert split_name(name) == (title, details)

@@ -86,6 +86,49 @@ def test_plan_roundtrip(temp_db, week):
     assert db.latest_plan(uid)["week_number"] == 2
 
 
+def test_replace_plan_keeps_the_week(temp_db, week):
+    """Rebuilding this week: same plan and week number, new foods with no answers, swaps and choices kept."""
+    from src.planner import MealItem
+    user, plan, targets, prefs = week
+    uid = db.save_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs, seed=1)
+    db.set_meal_eaten(pid, 0, "lunch", True)
+    old = db.plan_items(pid).iloc[0]
+    db.replace_item(int(old["id"]), MealItem(123, "Something else", 100, 100, 10, 10, 2))
+    db.record_choice(pid, 1, "dinner", "new", [(1, "a")], [(2, "b")])
+    targets.calories += 100
+    db.replace_plan(pid, plan, targets, prefs, seed=2)
+    saved = db.latest_plan(uid)
+    assert saved["id"] == pid and saved["week_number"] == 1 and len(db.list_plans(uid)) == 1
+    assert saved["seed"] == 2 and saved["targets"]["calories"] == targets.calories
+    items = db.plan_items(pid)
+    assert len(items) == len(plan.to_dataframe()) and items["eaten"].isna().all()
+    assert len(db.user_swaps(uid, finished_only=False)) == 1 and len(db.user_choices(uid, finished_only=False)) == 1
+
+
+def test_app_profile_rebuilds_this_week_until_it_is_finished(temp_db, week):
+    """Generate on the Profile page rebuilds the unfinished week (same number); after Finish week it plans week 2."""
+    from streamlit.testing.v1 import AppTest
+    user, plan, targets, prefs = week
+    uid = new_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs)
+    at = AppTest.from_file("../app.py", default_timeout=180)
+    at.query_params.update(user=str(uid), t=db.session_token(uid))
+    at.run()
+    at.checkbox(key=f"eat_{pid}_0_breakfast").check().run()
+    at.session_state["goto"] = "Profile"
+    at.run()
+    button(at, "Generate my weekly plan").click().run()
+    assert not at.exception
+    assert [p["week_number"] for p in db.list_plans(uid)] == [1] and db.latest_plan(uid)["id"] == pid
+    assert not at.checkbox(key=f"eat_{pid}_0_breakfast").value     # the new meals have no answers yet
+    db.mark_plan_finished(pid)
+    at.session_state["goto"] = "Profile"
+    at.run()
+    button(at, "Generate my weekly plan").click().run()
+    assert [p["week_number"] for p in db.list_plans(uid)] == [1, 2]
+
+
 def test_meal_checkbox(temp_db, week):
     user, plan, targets, prefs = week
     pid = db.save_plan(db.save_user(user), plan, targets, prefs)
@@ -174,6 +217,29 @@ def test_lockout_after_wrong_passwords(temp_db, week):
     statuses = [db.verify_login("sara@example.com", "wrong-password")[0] for _ in range(db.MAX_FAILED_LOGINS)]
     assert statuses == ["wrong"] * (db.MAX_FAILED_LOGINS - 1) + ["locked"]
     assert db.verify_login("sara@example.com", PASSWORD) == ("locked", None)  # even the right password waits
+    assert db.minutes_locked("sara@example.com") == db.LOCK_MINUTES
+
+
+def test_each_lock_is_longer_than_the_last(temp_db, week):
+    """The wrong-password count is kept when the account locks: after the lock ends, 5 more wrong tries lock it
+    for twice as long, instead of starting again at 5 minutes (which allowed 1,440 guesses a day)."""
+    new_user(week[0])
+    email = "sara@example.com"
+
+    def unlock():  # the lock runs out
+        with db.connect() as con:
+            con.execute("UPDATE users SET locked_until = '2000-01-01T00:00:00' WHERE email = ?", (email,))
+
+    for minutes in (db.LOCK_MINUTES, 2 * db.LOCK_MINUTES, 4 * db.LOCK_MINUTES):
+        statuses = [db.verify_login(email, "wrong-password")[0] for _ in range(db.MAX_FAILED_LOGINS)]
+        assert statuses == ["wrong"] * (db.MAX_FAILED_LOGINS - 1) + ["locked"]
+        assert minutes - 1 <= db.minutes_locked(email) <= minutes
+        unlock()
+    assert db.verify_login(email, PASSWORD)[0] == "ok"              # the right password starts the count again
+    assert [db.verify_login(email, "wrong-password")[0] for _ in range(db.MAX_FAILED_LOGINS)][-1] == "locked"
+    assert db.minutes_locked(email) == db.LOCK_MINUTES
+    assert db.lock_minutes(40 * db.MAX_FAILED_LOGINS) == db.MAX_LOCK_MINUTES  # never more than a day
+    assert db.minutes_locked("nobody@example.com") == 0
 
 
 def test_old_profile_signs_in_with_name_and_pin_then_adds_an_email(temp_db, week):
@@ -191,7 +257,9 @@ def test_old_profile_signs_in_with_name_and_pin_then_adds_an_email(temp_db, week
 def test_profile_from_before_pins(temp_db, week):
     uid = db.save_user(week[0])                                     # made before PINs existed
     assert db.session_token(uid) is None and not db.check_token(uid, "x")
-    assert db.verify_login(week[0].name, "") == ("needs_email", uid)
+    # No PIN and no email: the name alone opens nothing, whatever is typed as the password (no takeover by name)
+    for guess in ("", "anything", "1234"):
+        assert db.verify_login(week[0].name, guess) == ("wrong", None)
 
 
 def test_session_token(temp_db, week):
@@ -230,6 +298,29 @@ def test_app_sign_out_ends_the_link(temp_db):
     assert not any("Signed in as" in m.value for m in again.markdown)
 
 
+def test_app_sign_in_is_kept_in_a_cookie_not_the_address(temp_db):
+    """After signing in the address carries no token (a copied or shared link signs nobody in); the browser is
+    asked to keep it in a cookie for SESSION_DAYS. A link from before the cookie still works once and is moved."""
+    from streamlit.testing.v1 import AppTest
+    uid = new_user(UserProfile("Nour", 30, "female", 60, 165, 2, "maintain"))
+    at = AppTest.from_file("../app.py", default_timeout=120).run()
+    at.text_input[0].input("nour@example.com")
+    at.text_input[1].input(PASSWORD)
+    button(at, "Sign in").click().run()
+    assert any("Signed in as **Nour**" in m.value for m in at.markdown)
+    assert "t" not in at.query_params and "user" not in at.query_params
+    scripts = " ".join(str(e.proto) for e in at.get("html"))
+    assert f"nutriplan_session={uid}." in scripts and f"max-age={db.SESSION_DAYS * 86400}" in scripts
+
+    old = AppTest.from_file("../app.py", default_timeout=120)
+    old.query_params.update(user=str(uid), t=db.session_token(uid))
+    old.run()
+    assert any("Signed in as **Nour**" in m.value for m in old.markdown)
+    assert "t" not in old.query_params                              # taken out of the address
+    assert f"nutriplan_session={uid}." in " ".join(str(e.proto) for e in old.get("html"))
+    assert db.SESSION_DAYS <= 7
+
+
 def test_migration_adds_pin_columns(tmp_path, monkeypatch):
     """A database from before PINs and emails gets the new columns and keeps its users."""
     import sqlite3
@@ -245,7 +336,7 @@ def test_migration_adds_pin_columns(tmp_path, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)              # only SQLite files can be this old
     monkeypatch.setenv("NUTRI_DB_PATH", str(path))
     db.init_db()
-    assert db.verify_login("Old", "") == ("needs_email", 1)
+    assert db.verify_login("Old", "") == ("wrong", None)            # no PIN: the name alone doesn't sign in
     assert db.get_user(1)["meals_per_day"] == 4                   # profiles from before the setting keep 4 meals
     assert db.get_user(1)["email"] is None
     db.set_credentials(1, "old@example.com", PASSWORD)
@@ -455,7 +546,7 @@ def test_old_account_answers_the_checklist_and_its_plan_is_rebuilt(temp_db, week
     assert not at.exception
     assert db.get_user(uid)["allergies"] == "wheat"
     newest = db.latest_plan(uid)
-    assert newest["week_number"] == 2
+    assert newest["week_number"] == 1 and len(db.list_plans(uid)) == 1  # this week is rebuilt, not a new week
     assert not served_allergens(newest["id"], foods) & {"wheat", "gluten"}
     assert any("Signed in as" in m.value for m in at.markdown)
 
@@ -502,3 +593,80 @@ def test_app_eaten_skipped_and_unanswered_meals(temp_db, week):
     assert not at.exception
     assert db.plan_items(pid)["eaten"].notna().all()
     assert db.latest_plan(uid)["week_number"] == 2
+
+
+def test_day_warning_after_a_day_drifts():
+    """Under the day's totals: a note when a day is more than 10% off its calories or over the sodium limit."""
+    from src.nutrients import day_warning
+    micros = {"sodium_mg": {"value": 2300, "kind": "max"}}
+    assert day_warning({"calories": 2050}, {"calories": 2000}, pd.Series({"sodium_mg": 1800}), micros) is None
+    assert "15% under your calorie target" in day_warning({"calories": 1700}, {"calories": 2000}, None, micros)
+    note = day_warning({"calories": 2000}, {"calories": 2000}, pd.Series({"sodium_mg": 2900}), micros)
+    assert "over the sodium limit (2,900 of 2,300 mg)" in note and "New version of this day" in note
+
+
+def test_app_empty_sign_in_asks_for_both_fields(temp_db):
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file("../app.py", default_timeout=120).run()
+    at.button[0].click().run()
+    assert [e.value for e in at.error] == ["Please enter your email and password."]
+
+
+def test_app_profile_form_lists_every_problem_and_checks_numbers(temp_db):
+    """Several mistakes are shown together, and a number outside its range is refused with a message
+    (not quietly replaced by the last allowed value). Nothing is saved until all are fixed."""
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file("../app.py", default_timeout=120).run()
+    at.radio[0].set_value("New user").run()
+    next(n for n in at.number_input if n.label == "Age").set_value(150)
+    at.text_input[2].input("password1")
+    at.text_input[3].input("password2")
+    button(at, "Create profile and weekly plan").click().run()
+    assert not at.exception and db.list_users() == []
+    text = " ".join(e.value for e in at.error)
+    for part in ("enter your name", "Age must be from 18 to 100 years (you typed 150)", "tick your allergies",
+                 "tick the box", "don't match"):
+        assert part in text
+    sign_up(at, "Omar")
+    next(n for n in at.number_input if n.label == "Age").set_value(40)
+    at.checkbox(key="pf_consent").check()
+    at.checkbox(key="pfallergy_none").check()
+    button(at, "Create profile and weekly plan").click().run()
+    assert not at.exception and db.get_user(db.list_users()[0]["id"])["age"] == 40
+
+
+def test_shopping_ticks_are_saved_with_the_plan(temp_db, week):
+    user, plan, targets, prefs = week
+    pid = db.save_plan(db.save_user(user), plan, targets, prefs)
+    db.set_shopping_tick(pid, "Eggs|", True)
+    db.set_shopping_tick(pid, "Cooking oil|", True)
+    db.set_shopping_tick(pid, "Cooking oil|", False)
+    assert db.shopping_ticks(pid) == {"Eggs|"}
+    db.replace_plan(pid, plan, targets, prefs)          # a rebuilt week has a new list, so nothing is ticked
+    assert db.shopping_ticks(pid) == set()
+
+
+def test_app_shopping_ticks_come_back_after_the_page_is_closed(temp_db, week):
+    from streamlit.testing.v1 import AppTest
+    user, plan, targets, prefs = week
+    uid = new_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs)
+    at = AppTest.from_file("../app.py", default_timeout=180)
+    at.query_params.update(user=str(uid), t=db.session_token(uid))
+    at.run()
+    at.session_state["goto"] = "Shopping"
+    at.run()
+    boxes = [c for c in at.checkbox if c.key and c.key.startswith(f"shopitem_{pid}_")]
+    assert boxes and not any(c.value for c in boxes)
+    key = boxes[0].key
+    at.checkbox(key=key).check().run()
+    assert len(db.shopping_ticks(pid)) == 1
+
+    again = AppTest.from_file("../app.py", default_timeout=180)   # a new visit: nothing kept in the page
+    again.query_params.update(user=str(uid), t=db.session_token(uid))
+    again.run()
+    again.session_state["goto"] = "Shopping"
+    again.run()
+    assert not again.exception
+    assert again.checkbox(key=key).value
+    assert "1 of" in " ".join(str(p.proto) for p in again.get("progress"))

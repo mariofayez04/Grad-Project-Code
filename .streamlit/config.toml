@@ -4,8 +4,8 @@
 showWidgetBorder = true
 baseRadius = "medium"
 buttonRadius = "medium"
-font = "Hanken Grotesk:https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap, sans-serif"
-headingFont = "Schibsted Grotesk:https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700&display=swap, sans-serif"
+font = "Hanken Grotesk:https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap"
+headingFont = "Schibsted Grotesk:https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700&display=swap"
 
 [theme.light]
 primaryColor = "#1E5B48"
@@ -27,3 +27,7 @@ chartCategoricalColors = ["#5FB38E", "#6FA8CF", "#E3A35F", "#A898D6", "#8E9A95"]
 
 [client]
 toolbarMode = "minimal"
+
+# Streamlit sends no usage statistics about visitors.
+[browser]
+gatherUsageStats = false

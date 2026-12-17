@@ -2,25 +2,25 @@
 platform win32 -- Python 3.13.11, pytest-9.1.1, pluggy-1.6.0
 rootdir: E:\Aou\A\Grade Project A\Project Code
 plugins: anyio-4.15.1, platformdirs-4.14.9
-collected 317 items
+collected 344 items
 
-tests\test_allergens.py .....................................            [ 11%]
-tests\test_app.py .............................                          [ 20%]
-tests\test_auth.py ...........                                           [ 24%]
-tests\test_calculator.py .........................                       [ 32%]
-tests\test_diet_modes.py .............                                   [ 36%]
-tests\test_dishes.py ...........                                         [ 39%]
-tests\test_embeddings.py .......                                         [ 41%]
-tests\test_evaluation_tools.py ......                                    [ 43%]
+tests\test_allergens.py .........................................        [ 11%]
+tests\test_app.py ......................................                 [ 22%]
+tests\test_auth.py ...........                                           [ 26%]
+tests\test_calculator.py .........................                       [ 33%]
+tests\test_diet_modes.py .............                                   [ 37%]
+tests\test_dishes.py ...........                                         [ 40%]
+tests\test_embeddings.py .......                                         [ 42%]
+tests\test_evaluation_tools.py ......                                    [ 44%]
 tests\test_feedback.py .............                                     [ 47%]
 tests\test_meals_per_day.py ...........                                  [ 51%]
 tests\test_nutrients.py ..............                                   [ 55%]
-tests\test_parser.py ................................................... [ 71%]
-...................                                                      [ 77%]
-tests\test_planner.py .................................                  [ 88%]
+tests\test_parser.py ................................................... [ 70%]
+...................                                                      [ 75%]
+tests\test_planner.py .............................................      [ 88%]
 tests\test_regenerate.py .........                                       [ 91%]
 tests\test_report.py ....                                                [ 92%]
-tests\test_shopping.py ................                                  [ 97%]
+tests\test_shopping.py ..................                                [ 97%]
 tests\test_weight.py ........                                            [100%]
 
-======================= 317 passed in 374.73s (0:06:14) =======================
+=============== 344 passed, 3079 warnings in 416.15s (0:06:56) ================

@@ -127,5 +127,5 @@ def test_app_log_weight_and_rebuild(temp_db):
     at.button(key="rebuild_week").click().run()
     assert not at.exception
     plan = db.latest_plan(uid)
-    assert plan["week_number"] == 2 and plan["targets"]["calories"] == calculate_targets(
+    assert plan["week_number"] == 1 and len(db.list_plans(uid)) == 1 and plan["targets"]["calories"] == calculate_targets(
         UserProfile("Walid", 25, "male", 88.0, 170.0, 2, "maintain")).calories

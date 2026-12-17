@@ -150,11 +150,15 @@ def test_app_new_meal_compare_and_keep(temp_db):
     uid = db.list_users()[0]["id"]
     pid = db.latest_plan(uid)["id"]
     before = db.plan_items(pid).query("day_index == 0 and slot == 'lunch'")["fdc_id"].tolist()
+    at.checkbox(key=f"skip_{pid}_0_lunch").check().run()                # the old lunch was skipped
 
     next(b for b in at.button if b.key == f"newmeal_{pid}_0_lunch").click().run()
     assert not at.exception and "proposal" in at.session_state
     next(b for b in at.button if b.key == "keep_new").click().run()
     assert not at.exception and "proposal" not in at.session_state
+    # The new lunch has no answer yet, on screen as in the database (the old Skipped tick must not stay)
+    assert db.plan_items(pid).query("day_index == 0 and slot == 'lunch'")["eaten"].isna().all()
+    assert not at.checkbox(key=f"skip_{pid}_0_lunch").value and not at.checkbox(key=f"eat_{pid}_0_lunch").value
     after = db.plan_items(pid).query("day_index == 0 and slot == 'lunch'")["fdc_id"].tolist()
     assert after and not set(after) & set(before)
     c = db.user_choices(uid, finished_only=False)

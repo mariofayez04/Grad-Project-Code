@@ -2,7 +2,7 @@
 
 Everything decided and discussed in this chat, in one place. Sections 1–6 are decisions and reasoning, 7–11 are the build reference, 12–15 are extras (other models, gotchas, report tips, scope control).
 
-> **Current status (2026-12-07):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions, meal rules, a Skipped button, sign-in links that expire, and a keep-alive job for Supabase. Sign-in is email + password through Supabase Auth, and the database is Supabase Postgres (17.17-17.19; 317 tests pass on SQLite and PostgreSQL). The site is live on Vercel (grad-project-code.vercel.app). The report is written (`report/`, 54 pages), and the Part B presentation and demo video script are ready (17.19). Section 16 is the checklist, section 17 the full progress log. What is left: record the demo video, held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
+> **Current status (2026-12-17):** all 8 phases and 10 extra features are built, plus the allergy checklist, consent and account deletion, realistic portions, meal rules, a Skipped button, a 7-day sign-in cookie, saved shopping ticks, and a keep-alive job for Supabase (second review: 17.20). Sign-in is email + password through Supabase Auth, and the database is Supabase Postgres (17.17-17.19; 344 tests pass on SQLite and PostgreSQL). The site is live on Vercel (grad-project-code.vercel.app). The report is written (`report/`, 54 pages), and the Part B presentation and demo video script are ready (17.19). Section 16 is the checklist, section 17 the full progress log. What is left: record the demo video, held-out sentences and a one-week pilot with real people, the Arabic language review, the supervisor's view on AI use versus the Declaration, and the Declaration date.
 
 ---
 
@@ -1011,3 +1011,32 @@ this secret and `SUPABASE_DB_URL` in Vercel too.
 **Vercel cleanup done (2026-12-07):** the five older deployments (b8954fb, f13114d, 8804a56, f8493be, d4c2eeb) and three older
 images were deleted. Only the live deployment 942c7cf and its image (about 1 GB) are left. Deleted deployments can be restored
 from Recently Deleted on the Deployments page for a while. Repeat this after each new deploy so the free storage limits stay clear.
+
+### 17.20 Second review: 21 fixes (2026-12-17)
+
+A code review plus a second model's review gave a list of 21 points, fixed one group at a time and checked by the user after each.
+
+**Before sign-in and security**
+1. A profile from before PINs can no longer be opened by its name alone (`db.verify_login`).
+2. Dark mode: the switch and the theme stay in step after a flip (the page scripts no longer clash).
+6. Sign-in is kept in a cookie (`nutriplan_session`, 7 days, `SameSite=Lax`, `Secure` on https) instead of `?user=&t=` in the address. An old link still works once and is moved into the cookie. `SESSION_DAYS = 7`.
+7. Lockout: 5 wrong passwords lock for 5 minutes, and each further lock doubles (up to 24 hours). The message shows the real minutes left (`db.lock_minutes`, `minutes_locked`).
+10-13. Forms: age, weight and height are checked by the app (18-100 years, 30-300 kg, 120-230 cm) and the message names the field and the typed value; every problem is listed at once; an empty sign-in asks for both fields; the Profile tile reads "Current plan's daily target".
+17. Screen readers read radio options by their text (not "0", "1") and the Health focus boxes without `**` marks (`ICON_A11Y_JS`).
+18-19. Font lines in `.streamlit/config.toml` cleaned; `gatherUsageStats = false`.
+
+**After sign-in**
+3. Choosing a new meal clears the old meal's Eaten / Skipped / swap ticks.
+4. Generate on the Profile page rebuilds this unfinished week (same id and week number, `db.replace_plan`) instead of starting a new one; only Finish week starts week N+1.
+5. `init_db` runs once per server (in `load_resources`), not on every click.
+8-9. A swap of a food missing from the table gives no options instead of an error; swaps that take the day over its salt limit come last and say so; a day that drifts 10% from its calories or over the sodium limit shows a warning (`nutrients.day_warning`).
+14. Titles name the food, not the group: "Fish, salmon" -> "Salmon", "Crustaceans, crab" -> "Crab", "Mollusks, clam" -> "Clam"; also in Week at a glance and the shopping list. "Milk, buttermilk" -> "Buttermilk".
+15. Oil blends show every oil ("Corn, peanut and olive oil"); the shopping note uses the oils' own names.
+16. "Oil, nutmeg butter" and "Oil, ucuhuba butter" are no longer tagged milk (plant butters). "Without peanuts" foods keep the peanut tag on purpose (made where peanuts are). `foods_clean.csv` rebuilt: only those 2 rows changed (milk 718 -> 716, allergen-free 1,870 -> 1,872).
+20. Shopping ticks are saved with the plan (`plans.shopping_ticked`, added to Supabase by itself at start-up) and cleared when the week is rebuilt.
+21. The page jump could not be reproduced. The swap popover sat over its own Eaten / Skipped: Eaten / Skipped now come first; the popover has no tooltip, closes after a swap, and builds its suggestions only while open.
+
+**Tests:** 344, all passing on SQLite and on a throwaway PostgreSQL 17 container.
+
+**Report:** security paragraph (7-day cookie, longer locks), Table 4-4, test count, figures 4-8 (meal cards), 4-12 (shopping list) and 5-1 (test run); chapter word count unchanged.
+**Presentation:** test count, security card and notes, testing card, shopping notes, the two screenshots.

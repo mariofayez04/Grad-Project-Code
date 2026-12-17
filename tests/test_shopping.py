@@ -27,10 +27,12 @@ def week(rows):
     ("Rice, white, long-grain, regular, enriched, cooked", "Cereal Grains and Pasta", "Rice, white", 0.35, "dry"),
     ("Chicken, broilers or fryers, breast, meat only, cooked, roasted", "Poultry Products", "Chicken, breast", RAW_MEAT_FACTOR, "raw"),
     ("Beans, kidney, red, mature seeds, cooked, boiled, without salt", "Legumes and Legume Products", "Beans, kidney", 0.4, "dry"),
-    ("Fish, tuna, light, canned in water, drained solids", "Finfish and Shellfish Products", "Fish, tuna, light", 1.0, ""),
+    ("Fish, tuna, light, canned in water, drained solids", "Finfish and Shellfish Products", "Tuna, light, canned in water", 1.0, ""),
     ("Asparagus, cooked, boiled, drained", "Vegetables and Vegetable Products", "Asparagus", 1.0, ""),
     ("Egg, whole, cooked, hard-boiled", "Dairy and Egg Products", "Eggs", 1.0, ""),
     ("Oil, olive, salad or cooking", "Fats and Oils", "Cooking oil", 1.0, ""),
+    ("Crustaceans, shrimp, mixed species, cooked, moist heat", "Finfish and Shellfish Products", "Shrimp", 1.35, "raw"),
+    ("Mollusks, oyster, eastern, cooked, breaded and fried", "Finfish and Shellfish Products", "Oyster, eastern", 1.35, "raw"),
     ("Apples, raw, with skin", "Fruits and Fruit Juices", "Apples, with skin", 1.0, ""),
 ])
 def test_purchase(desc, cat, name, factor, label):
@@ -48,6 +50,7 @@ def test_list_merges_and_converts(foods):
     assert shop.loc["Rice, white", "plate_g"] == 500 and shop.loc["Rice, white", "meals"] == 2
     assert shop.loc["Eggs", "grams"] == 250 and shop.loc["Eggs", "note"] == f"≈ {round(250 / EGG_GRAMS)} eggs"
     assert shop.loc["Cooking oil", "grams"] == 45 and "any kind" in shop.loc["Cooking oil", "note"]
+    assert "olive oil" in shop.loc["Cooking oil", "note"] and "sunflower oil" in shop.loc["Cooking oil", "note"]
     assert list(shop["section"].unique()) == ["🥚 Eggs & dairy", "🍚 Rice, pasta & grains", "🫒 Oils & fats"]
 
 

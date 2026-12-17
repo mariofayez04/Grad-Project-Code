@@ -1079,7 +1079,7 @@ fdc_id,description,food_category,meal_role,base_name,calories,protein_g,carbs_g,
 171028,"Oil, grapeseed",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,9.6,0.0,0.0,0.0,0.0,,1 tablespoon,13.6,,True,True,False,False
 171427,"Oil, hazelnut",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,7.4,0.0,0.0,0.0,0.0,,1 tablespoon,13.6,tree_nut,False,True,False,False
 172337,"Oil, mustard",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,11.582,0.0,0.0,0.0,0.0,sugar_g,1 tbsp,14.0,,True,True,False,False
-172335,"Oil, nutmeg butter",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,90.0,0.0,0.0,0.0,0.0,,1 tbsp,13.6,milk,False,True,False,False
+172335,"Oil, nutmeg butter",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,90.0,0.0,0.0,0.0,0.0,,1 tbsp,13.6,,True,True,False,False
 173576,"Oil, oat",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,19.62,0.0,0.0,0.0,0.0,,1 tbsp,13.6,,True,True,False,False
 171413,"Oil, olive, salad or cooking",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,13.808,2.0,1.0,1.0,0.56,,1 tablespoon,13.5,,True,True,False,False
 171015,"Oil, palm",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,49.3,0.0,0.0,0.0,0.01,,1 tbsp,13.6,,True,True,False,False
@@ -1100,7 +1100,7 @@ fdc_id,description,food_category,meal_role,base_name,calories,protein_g,carbs_g,
 172328,"Oil, sunflower, linoleic, (partially hydrogenated)",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,13.0,0.0,0.0,0.0,0.0,,1 tbsp,13.6,,True,True,False,False
 171425,"Oil, teaseed",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,21.1,0.0,0.0,0.0,0.0,,1 tablespoon,13.6,,True,True,False,False
 171424,"Oil, tomatoseed",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,19.7,0.0,0.0,0.0,0.0,,1 tablespoon,13.6,,True,True,False,False
-173570,"Oil, ucuhuba butter",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,85.2,0.0,0.0,0.0,0.0,,1 tbsp,13.6,milk,False,True,False,False
+173570,"Oil, ucuhuba butter",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,85.2,0.0,0.0,0.0,0.0,,1 tbsp,13.6,,True,True,False,False
 171033,"Oil, vegetable, Natreon canola, high stability, non trans, high oleic (70%)",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,6.511,0.0,0.0,0.0,0.0,potassium_mg|calcium_mg|iron_mg,1 tbsp,14.0,,True,True,False,False
 172370,"Oil, vegetable, soybean, refined",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,15.251,0.0,0.0,0.0,0.02,,1 tablespoon,13.6,soy,False,True,False,False
 171030,"Oil, walnut",Fats and Oils,fat,oil,884.0,0.0,0.0,100.0,0.0,0.0,9.1,0.0,0.0,0.0,0.0,,1 tbsp,13.6,tree_nut,False,True,False,False

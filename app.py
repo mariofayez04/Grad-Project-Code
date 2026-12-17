@@ -3,6 +3,7 @@
 Run:  streamlit run app.py
 """
 import html
+import json
 import random
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -21,11 +22,12 @@ from src.config import FOODS_CLEAN
 from src.dishes import ARABIC, load_recipes, recipe_line
 from src.embeddings import FoodEmbeddings
 from src.feedback import NEUTRAL_RE, acceptance_rate, choice_foods, food_penalties, next_week_inputs, week_summary
-from src.nutrients import HEALTH_MODES, LABELS, MICROS, day_micros, filter_modes, fmt, micro_targets, parse_modes, status
+from src.nutrients import (HEALTH_MODES, LABELS, MICROS, day_micros, day_warning, filter_modes, fmt, micro_targets,
+                           parse_modes, status)
 from src.nutrients import week_summary as nutrient_summary
 from src.parser import apply_to_foods, load_ner, parse_preferences
-from src.planner import (DAYS, EGYPTIAN_OPTIONS, MACROS, MealItem, MealPlanner, component_of, daily_targets, plan_slots,
-                         search_swap, slot_label, split_name, swap_options, taste_from_preferences)
+from src.planner import (DAYS, EGYPTIAN_OPTIONS, MACROS, MealItem, MealPlanner, component_of, daily_targets, item_sodium,
+                         plan_slots, search_swap, slot_label, split_name, swap_options, taste_from_preferences)
 from src.progress import expected_line, expected_weekly_change, pace_warning, weekly_rate
 from src.report import week_pdf
 from src.shopping import SECTIONS, format_amount, shopping_list, to_text
@@ -278,29 +280,63 @@ DARK_CSS = """
 """
 # Streamlit keeps the chosen theme (Light / Dark / System) in the browser under this key, the same one its
 # Settings menu writes. The switch saves the choice there and reloads; the URL keeps the user signed in.
+# Every script runs inside its own function: st.html puts them all into the same page, so two top-level
+# `const w` would clash ("Identifier 'w' has already been declared") and stop the script that came second.
 THEME_JS = """<script>
-const w = (window.parent && window.parent.localStorage) ? window.parent : window;
-w.localStorage.setItem("stActiveTheme-" + w.location.pathname + "-v2", JSON.stringify("%s"));
-w.location.reload();
+(function () {
+  const w = (window.parent && window.parent.localStorage) ? window.parent : window;
+  w.localStorage.setItem("stActiveTheme-" + w.location.pathname + "-v2", JSON.stringify("%s"));
+  w.location.reload();
+})();
+</script>"""
+# The sign-in lives in a cookie, not in the page address: an address gets copied, shared, kept in the history and
+# sent on to other sites; the cookie stays in this browser. (%s is the whole cookie text, JSON-quoted.)
+SESSION_COOKIE = "nutriplan_session"
+COOKIE_JS = """<script>
+(function () {
+  const d = (window.parent && window.parent.document) ? window.parent.document : document;
+  const secure = d.location.protocol === "https:" ? "; Secure" : "";
+  d.cookie = %s + "; path=/; SameSite=Lax" + secure;
+})();
 </script>"""
 # After a long form (sign-up, profile) the new page opens at the top, not where the form's button was.
 SCROLL_TOP_JS = """<script>
-const d = (window.parent && window.parent.document) ? window.parent.document : document;
-const main = d.querySelector('[data-testid="stMain"]') || d.querySelector("section.main");
-if (main) main.scrollTo(0, 0);
-(window.parent || window).scrollTo(0, 0);
+(function () {
+  const d = (window.parent && window.parent.document) ? window.parent.document : document;
+  const main = d.querySelector('[data-testid="stMain"]') || d.querySelector("section.main");
+  if (main) main.scrollTo(0, 0);
+  (window.parent || window).scrollTo(0, 0);
+})();
 </script>"""
 
 # Streamlit draws icons as words ("autorenew", "swap_horiz"); hide them from screen readers so buttons read "New meal".
+# Screen readers: Streamlit's radio options have no name of their own (they were read as "0", "1", "2"), and a
+# checkbox with a **bold** label is read with the stars. Each one gets the text that is shown next to it.
 ICON_A11Y_JS = """<script>
-const w = (window.parent && window.parent.document) ? window.parent : window;
-if (!w.nutriIconsHidden) {
+(function () {
+  const w = (window.parent && window.parent.document) ? window.parent : window;
+  if (w.nutriIconsHidden) return;
   w.nutriIconsHidden = true;
-  const hide = () => w.document.querySelectorAll('[data-testid="stIconMaterial"]:not([aria-hidden])')
-    .forEach(e => e.setAttribute("aria-hidden", "true"));
-  hide();
-  new w.MutationObserver(hide).observe(w.document.body, {childList: true, subtree: true});
-}
+  const shown = (el) => {
+    const t = el && el.querySelector('[data-testid="stMarkdownContainer"]');
+    return t ? t.innerText.replace(/\\s*\\n\\s*/g, ", ").trim() : "";
+  };
+  const name = (input, text) => {
+    if (text && input.getAttribute("aria-label") !== text) input.setAttribute("aria-label", text);
+  };
+  const fix = () => {
+    const d = w.document;
+    d.querySelectorAll('[data-testid="stIconMaterial"]:not([aria-hidden])')
+      .forEach(e => e.setAttribute("aria-hidden", "true"));
+    d.querySelectorAll('[data-testid="stRadioOption"] input[type="radio"]')
+      .forEach(i => name(i, shown(i.closest('[data-testid="stRadioOption"]'))));
+    d.querySelectorAll('[data-testid="stCheckbox"] input[aria-label*="**"]')
+      .forEach(i => name(i, shown(i.closest('[data-testid="stCheckbox"]'))));
+  };
+  fix();
+  new w.MutationObserver(fix).observe(w.document.body,
+    {childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"]});
+})();
 </script>"""
 
 
@@ -315,11 +351,13 @@ def chart_color():
 
 def flip_theme():
     st.session_state.apply_theme = "Dark" if st.session_state.dark_mode else "Light"
+    st.session_state.theme_changing = True  # the page reloads with the new theme; until then keep the switch as set
 
 
 def theme_switch():
-    """'Dark mode' switch. It follows the theme in use, also when it was changed in Streamlit's own Settings."""
-    if "apply_theme" not in st.session_state:
+    """'Dark mode' switch. It follows the theme in use, also when it was changed in Streamlit's own Settings.
+    Not right after a flip: the new theme only shows after the reload, and syncing then would undo the flip."""
+    if not st.session_state.get("theme_changing"):
         st.session_state.dark_mode = is_dark()
     st.toggle("Dark mode", key="dark_mode", on_change=flip_theme)
 
@@ -350,7 +388,7 @@ def load_resources():
     foods = pd.read_csv(FOODS_CLEAN)
     emb = FoodEmbeddings(foods)
     load_ner()  # warm up the NER model so the first plan is fast
-    db.init_db()
+    db.init_db()  # tables, new columns and security rules; on Postgres it takes a lock, so only here
     return foods, emb
 
 
@@ -373,25 +411,29 @@ def _other_bases(fdc_id, day_ids):
 
 
 @st.cache_data(show_spinner="Finding similar foods...")
-def swap_choices(fdc_id, slot, calories, preferences_text, day_ids, modes="", allergies="", daily_kcal=None):
-    """Ranked replacement foods for one item of a meal (same component, similar food, same calories)."""
+def swap_choices(fdc_id, slot, calories, preferences_text, day_ids, modes="", allergies="", daily_kcal=None,
+                 sodium_room=None):
+    """Ranked replacement foods for one item of a meal (same component, similar food, same calories; foods that would
+    take the day over its sodium limit last)."""
     _, emb = load_resources()
     return swap_options(fdc_id, slot, calories, allowed_foods(preferences_text, modes, allergies), emb, _other_bases(fdc_id, day_ids),
-                        daily_kcal=daily_kcal)
+                        daily_kcal=daily_kcal, sodium_room=sodium_room)
 
 
 @st.cache_data(show_spinner="Searching foods...")
-def search_choices(query, fdc_id, slot, calories, preferences_text, day_ids, modes="", allergies="", daily_kcal=None):
+def search_choices(query, fdc_id, slot, calories, preferences_text, day_ids, modes="", allergies="", daily_kcal=None,
+                   sodium_room=None):
     """Replacement foods matching what the user typed. Returns (items, best match score)."""
     _, emb = load_resources()
     return search_swap(query, fdc_id, slot, calories, allowed_foods(preferences_text, modes, allergies), emb,
-                       _other_bases(fdc_id, day_ids), daily_kcal=daily_kcal)
+                       _other_bases(fdc_id, day_ids), daily_kcal=daily_kcal, sodium_room=sodium_room)
 
 
 def swap_kind(fdc_id, slot):
     """Which kind of food a swap is chosen from (for messages), e.g. 'protein foods'."""
     foods, _ = load_resources()
-    comp = component_of(foods.loc[foods["fdc_id"] == fdc_id].iloc[0], slot)
+    match = foods.loc[foods["fdc_id"] == fdc_id]
+    comp = component_of(match.iloc[0], slot) if not match.empty else None  # a food no longer in the table: no crash
     return KIND_LABELS.get(comp.name if comp else "", "similar foods")
 
 
@@ -432,13 +474,39 @@ CONSENT_TEXT = ("I agree that NutriPlan may store and use my details to plan my 
 
 # --- signing in and the profile form ------------------------------------------------------------------------
 def set_user(user_id):
-    """Remember the signed-in user in the session and in the URL (?user=ID&t=signature), so a page reload
-    keeps you signed in. The signature comes from the server secret + the sign-in details, so the link can't be guessed."""
+    """Remember the signed-in user in the session and in a cookie (ID.expiry.signature), so a page reload keeps
+    you signed in for SESSION_DAYS. The signature comes from the server secret + the sign-in details, so it can't be
+    guessed. None signs out: the cookie is removed."""
     st.session_state.user_id = user_id
     st.query_params.clear()
+    save_sign_in(user_id)
+
+
+def save_sign_in(user_id):
+    """Ask the browser to keep (or, for None, forget) the sign-in cookie. It is written on the next draw of the page."""
     token = db.session_token(user_id) if user_id is not None else None
-    if token:  # a profile from before PINs has none until it adds an email: it stays signed in until a reload
-        st.query_params.update(user=str(user_id), t=token)
+    # a profile from before PINs has no token until it adds an email: it stays signed in until a reload
+    st.session_state.cookie_js = (f"{SESSION_COOKIE}={user_id}.{token}; max-age={db.SESSION_DAYS * 86400}" if token
+                                  else f"{SESSION_COOKIE}=; max-age=0")
+
+
+def write_cookie():
+    if "cookie_js" in st.session_state:
+        st.html(COOKIE_JS % json.dumps(st.session_state.pop("cookie_js")), unsafe_allow_javascript=True)
+
+
+def saved_sign_in():
+    """(user id, token, where) the browser kept: the sign-in cookie, or a link from before the cookie (?user=&t=)."""
+    raw = str((st.context.cookies or {}).get(SESSION_COOKIE) or "")
+    if raw:
+        uid, _, token = raw.partition(".")
+        where = "cookie"
+    else:
+        uid, token, where = st.query_params.get("user", ""), st.query_params.get("t", ""), "link"
+    try:
+        return int(uid), token, where
+    except ValueError:
+        return None, "", where if raw or "user" in st.query_params else None
 
 
 def local_now():
@@ -462,15 +530,22 @@ def sign_out():
 
 def current_user_id():
     if "user_id" not in st.session_state:
-        try:
-            uid = int(st.query_params.get("user", ""))
-        except ValueError:
-            uid = None
-        ok = uid is not None and db.get_user(uid) is not None and db.check_token(uid, st.query_params.get("t", ""))
+        uid, token, where = saved_sign_in()
+        ok = uid is not None and db.get_user(uid) is not None and db.check_token(uid, token)
         st.session_state.user_id = uid if ok else None
-        if not ok and st.query_params:
-            st.query_params.clear()
+        for k in ("user", "t"):  # a sign-in never stays in the address (an old link moves into the cookie)
+            if k in st.query_params:
+                del st.query_params[k]
+        if ok and where == "link":
+            save_sign_in(uid)
+        elif not ok and where == "cookie":
+            save_sign_in(None)  # expired or ended by signing out elsewhere: forget it
     return st.session_state.user_id
+
+
+def lock_message(email):
+    n = max(1, db.minutes_locked(email))
+    return f"Too many wrong passwords. This account is locked; try again in {n} minute{'s' if n != 1 else ''}."
 
 
 def sign_in_form():
@@ -479,10 +554,12 @@ def sign_in_form():
         email = st.text_input("Email", autocomplete="email")
         password = st.text_input("Password", type="password", autocomplete="current-password")
         ok = st.form_submit_button("Sign in", type="primary", width="stretch")
-    st.caption("You stay signed in on this device after a reload.")
+    st.caption(f"You stay signed in on this device for {db.SESSION_DAYS} days, until you sign out.")
     if db.has_legacy_profiles():
         st.caption("Made your profile with a name and PIN? Type your name and PIN here once, then add an email.")
-    if ok:
+    if ok and not (email.strip() and password):
+        st.error("Please enter your email and password.")
+    elif ok:
         try:
             result, uid = db.verify_login(email, password)
         except AuthError as e:
@@ -494,7 +571,7 @@ def sign_in_form():
         elif result == "no_profile":
             st.error("This account has no profile yet. Choose New user and sign up with the same email and password.")
         elif result == "locked":
-            st.error(f"Too many wrong passwords. This account is locked for {db.LOCK_MINUTES} minutes.")
+            st.error(lock_message(email))
         else:
             st.error("Wrong email or password.")
 
@@ -529,7 +606,7 @@ def email_page(user):
         except AuthError as e:
             st.error(str(e))
             return
-        set_user(user["id"])  # the sign-in link changes with the new details
+        set_user(user["id"])  # the sign-in cookie changes with the new details
         st.rerun()
 
 
@@ -557,9 +634,12 @@ def profile_form(user, targets=None):
             with st.container(key="pfsec_body"):
                 st.markdown('<div class="card-title">About you</div>', unsafe_allow_html=True)
                 c1, c2, c3 = st.columns(3)
-                age = c1.number_input("Age", 18, 100, int(u.get("age", 25)))
-                weight = c2.number_input("Weight (kg)", 30.0, 300.0, float(u.get("weight_kg", 70.0)), step=0.5)
-                height = c3.number_input("Height (cm)", 120.0, 230.0, float(u.get("height_cm", 170.0)), step=1.0)
+                # No min / max on the fields: Streamlit would quietly keep the last allowed number. Checked on submit.
+                age = c1.number_input("Age", value=int(u.get("age", 25)), step=1, help=range_help("age"))
+                weight = c2.number_input("Weight (kg)", value=float(u.get("weight_kg", 70.0)), step=0.5,
+                                         help=range_help("weight"))
+                height = c3.number_input("Height (cm)", value=float(u.get("height_cm", 170.0)), step=1.0,
+                                         help=range_help("height"))
                 sex = st.radio("Biological sex", ["male", "female"], index=["male", "female"].index(u.get("sex", "male")),
                                format_func=str.title, horizontal=True, key="pf_sex", width="stretch",
                                help="Needed by the Mifflin-St Jeor BMR formula.")
@@ -605,9 +685,10 @@ def profile_form(user, targets=None):
         with aside:
             with st.container(key="pfsec_submit"):
                 if targets:
-                    st.markdown(f'<div class="tile-label">This week\'s daily target</div><div class="tile-value">'
+                    st.markdown(f'<div class="tile-label">Current plan\'s daily target</div><div class="tile-value">'
                                 f'{targets["calories"]:,}<small>kcal</small></div><div class="tile-note">Protein '
-                                f'{targets["protein_g"]} g · Carbs {targets["carbs_g"]} g · Fat {targets["fat_g"]} g</div>',
+                                f'{targets["protein_g"]} g · Carbs {targets["carbs_g"]} g · Fat {targets["fat_g"]} g<br>'
+                                f'Changes to the form show here after you press Generate.</div>',
                                 unsafe_allow_html=True)
                 consent = user is not None or st.checkbox(CONSENT_TEXT, key="pf_consent", width="stretch")
                 label = "Generate my weekly plan" if user else "Create profile and weekly plan"
@@ -617,28 +698,45 @@ def profile_form(user, targets=None):
 
     if not submitted:
         return None
+    problems = []  # every problem at once, so the form needs one more try, not one per mistake
     if not name.strip():
-        st.error("Please enter your name.")
-        return None
-    problem = allergy_problem(ticked, no_allergies)
-    if problem:
-        st.error(problem)
-        return None
+        problems.append("Please enter your name.")
+    for field, value in (("age", age), ("weight", weight), ("height", height)):
+        problems += [range_problem(field, value)] if range_problem(field, value) else []
+    problems += [p for p in [allergy_problem(ticked, no_allergies)] if p]
     if user is None:
         if not consent:
-            st.error("Please tick the box to agree, so that your details can be saved.")
-            return None
-        try:
-            validate_email(email)
-            validate_password(password)
-            if password != again:
-                raise AuthError("The two passwords don't match.")
-        except AuthError as e:
-            st.error(str(e))
-            return None
+            problems.append("Please tick the box to agree, so that your details can be saved.")
+        for check in (lambda: validate_email(email), lambda: validate_password(password)):
+            try:
+                check()
+            except AuthError as e:
+                problems.append(str(e))
+        if password and password != again:
+            problems.append("The two passwords don't match.")
+    if problems:
+        st.error("Please fix this before continuing:\n\n" + "\n".join(f"- {p}" for p in problems)
+                 if len(problems) > 1 else problems[0])
+        return None
     profile = UserProfile(name.strip(), int(age), sex, float(weight), float(height), int(activity), goal, prefs_text.strip(),
                           int(meals), "|".join(sorted(chosen)), egyptian, "|".join(ticked))
     return profile, ((email, password) if user is None else None)
+
+
+FIELD_RANGES = {"age": ("Age", 18, 100, "years"), "weight": ("Weight", 30, 300, "kg"), "height": ("Height", 120, 230, "cm")}
+
+
+def range_help(field):
+    label, lo, hi, unit = FIELD_RANGES[field]
+    return f"From {lo} to {hi} {unit}."
+
+
+def range_problem(field, value):
+    """A clear message for a number outside what the formulas are made for (None if it's fine)."""
+    label, lo, hi, unit = FIELD_RANGES[field]
+    if value is None or not lo <= value <= hi:
+        return f"{label} must be from {lo} to {hi} {unit}" + (f" (you typed {value:g})." if value is not None else ".")
+    return None
 
 
 def allergy_checks(current):
@@ -721,7 +819,7 @@ def delete_account(user):
             st.session_state.account_deleted = True
             st.rerun()
         elif result == "locked":
-            st.error(f"Too many wrong passwords. Try again in {db.LOCK_MINUTES} minutes.")
+            st.error(lock_message(user["email"]))
         else:
             st.error("That password isn't right. Nothing was deleted.")
 
@@ -929,17 +1027,32 @@ def do_swap(item_id, new_item, picker_key):
     db.replace_item(item_id, new_item)
     for k in [k for k in st.session_state if str(k).startswith(picker_key)]:
         del st.session_state[k]  # reset the picker, page and search box
+    st.session_state[f"{picker_key}_open"] = False  # and close the popover: the swap is done
 
 
 def next_page(page_key, n_pages):
     st.session_state[page_key] = (st.session_state.get(page_key, 0) + 1) % n_pages
 
 
-def swap_buttons(items, key, picker_key, pick):
+def swap_buttons(items, key, picker_key, pick, sodium_room=None):
+    foods = load_resources()[0]
     for i, s in enumerate(items):
         title, sub = split_name(s.name)
-        st.button(f"{title} · {s.grams:.0f} g" + (f" · {sub}" if sub else "") + f" · {s.calories:.0f} kcal, P {s.protein_g:.0f}",
+        salty = sodium_room is not None and item_sodium(s, foods) > sodium_room
+        st.button(f"{title} · {s.grams:.0f} g" + (f" · {sub}" if sub else "") + f" · {s.calories:.0f} kcal, P {s.protein_g:.0f}"
+                  + (" · takes today over the salt limit" if salty else ""),
                   key=f"{key}_{i}", on_click=do_swap, args=(pick, s, picker_key), width="stretch")
+
+
+def sodium_room(plan, day, item):
+    """Sodium (mg) the day can still take in place of `item`: the day's limit minus the rest of the day."""
+    limit = plan_micro_targets(plan).get("sodium_mg", {}).get("value")
+    if not limit:
+        return None
+    foods = load_resources()[0]
+    day_total = sum(item_sodium(r, foods) for r in day.itertuples())
+    return int(limit - (day_total - item_sodium(item, foods)))
+
 
 
 def swap_food(plan, meal, day, d, slot, preferences_text):
@@ -948,9 +1061,13 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
     options = {r.id: r for r in meal.itertuples() if not re.match(NEUTRAL_RE, r.name)}
     if not options:
         return
-    with st.popover("Swap a food", icon=":material/swap_horiz:", help="Replace one food of this meal with a similar one.",
-                    width="stretch"):
-        key = f"swap_{plan['id']}_{d}_{slot}"
+    key = f"swap_{plan['id']}_{d}_{slot}"
+    # No tooltip: it stayed on screen over the open popover. The popover tracks whether it is open, so a swap can
+    # close it, and its content (the AI suggestions) is only built while it is open.
+    pop = st.popover("Swap a food", icon=":material/swap_horiz:", width="stretch", key=f"{key}_open", on_change="rerun")
+    if not pop.open:
+        return
+    with pop:
         pick = st.selectbox("Food to replace", list(options), index=None, key=key, placeholder="Choose a food",
                             format_func=lambda i: options[i].name)
         if pick is None:
@@ -960,8 +1077,9 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
         r = options[pick]
         day_ids = tuple(int(i) for i in day["fdc_id"])  # no base food twice in a day, like the planner
         modes = plan["targets"].get("health_modes", "")  # swaps respect the diet modes too
+        room = sodium_room(plan, day, r)  # and the sodium left for the day
         subs = swap_choices(int(r.fdc_id), slot, float(r.calories), preferences_text, day_ids, modes, plan_allergies(plan),
-                            plan["targets"]["calories"])
+                            plan["targets"]["calories"], room)
         if not subs:
             st.caption("No similar food found for this one.")
         else:
@@ -969,7 +1087,7 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
             n_pages = -(-len(subs) // SWAP_PAGE)
             page = st.session_state.get(page_key, 0) % n_pages
             st.markdown("**Suggested instead**")
-            swap_buttons(subs[page * SWAP_PAGE:(page + 1) * SWAP_PAGE], f"{key}_opt{page}", key, pick)
+            swap_buttons(subs[page * SWAP_PAGE:(page + 1) * SWAP_PAGE], f"{key}_opt{page}", key, pick, room)
             if n_pages > 1:
                 st.button("Back to the first suggestions" if page == n_pages - 1 else
                           f"Show more options ({page + 2} of {n_pages})", type="tertiary",
@@ -980,11 +1098,11 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
                               placeholder="e.g. brown rice, potatoes, salmon, then press Enter")
         if query.strip():
             found, best = search_choices(query.strip(), int(r.fdc_id), slot, float(r.calories), preferences_text, day_ids,
-                                         modes, plan_allergies(plan), plan["targets"]["calories"])
+                                         modes, plan_allergies(plan), plan["targets"]["calories"], room)
             if not found or best < SEARCH_MIN_MATCH:
                 st.warning(f"No close match for “{query.strip()}” among {swap_kind(int(r.fdc_id), slot)} "
                            "that fit your allergies." + (" Closest ones:" if found else ""))
-            swap_buttons(found, f"{key}_found", key, pick)
+            swap_buttons(found, f"{key}_found", key, pick, room)
 
 
 @st.cache_data(show_spinner=False)
@@ -1099,8 +1217,8 @@ def apply_choice(keep_new):
     if keep_new:
         for slot, items in p["new"].items():
             db.replace_meal(p["plan_id"], p["day_index"], DAYS[p["day_index"]], slot, items)
-            for k in [k for k in st.session_state if str(k).startswith((f"eat_{p['plan_id']}_{p['day_index']}_{slot}",
-                                                                        f"swap_{p['plan_id']}_{p['day_index']}_{slot}"))]:
+            prefixes = tuple(f"{kind}_{p['plan_id']}_{p['day_index']}_{slot}" for kind in ("eat", "skip", "swap"))
+            for k in [k for k in st.session_state if str(k).startswith(prefixes)]:
                 del st.session_state[k]  # widgets re-read the new meal from the database
     foods_of = lambda meals: [(i.fdc_id, i.name) for items in meals.values() for i in items]
     db.record_choice(p["plan_id"], p["day_index"], p["slot"], "new" if keep_new else "current",
@@ -1152,13 +1270,6 @@ def show_week(plan, items):
                     # Fixed height so every meal card is the same size (a long meal scrolls inside its card).
                     with st.container(height=MEAL_BODY_PX, border=False):
                         st.markdown("".join(food_html(r) for r in meal.itertuples()), unsafe_allow_html=True)
-                    swap_col, new_col = st.columns(2, vertical_alignment="center", gap="small")
-                    with swap_col:
-                        swap_food(plan, meal, day, d, slot, preferences_text)
-                    if new_col.button("New meal", key=f"newmeal_{plan['id']}_{d}_{slot}", width="stretch",
-                                      icon=":material/autorenew:",
-                                      help="See a different meal next to this one, and keep the one you prefer."):
-                        propose(plan, items, d, slot, preferences_text)
                     key, skip_key = f"eat_{plan['id']}_{d}_{slot}", f"skip_{plan['id']}_{d}_{slot}"
                     answer = meal["eaten"].max() if not meal.empty else None
                     eat_col, skip_col = st.columns(2, gap="small")
@@ -1166,6 +1277,14 @@ def show_week(plan, items):
                                      on_change=on_answer, args=(plan["id"], d, slot, key, skip_key, True))
                     skip_col.checkbox("Skipped", value=answer == 0, key=skip_key, width="stretch",
                                       on_change=on_answer, args=(plan["id"], d, slot, skip_key, key, False))
+                    # Swap / New meal last: the swap popover opens below its button, so it doesn't cover Eaten/Skipped
+                    swap_col, new_col = st.columns(2, vertical_alignment="center", gap="small")
+                    with swap_col:
+                        swap_food(plan, meal, day, d, slot, preferences_text)
+                    if new_col.button("New meal", key=f"newmeal_{plan['id']}_{d}_{slot}", width="stretch",
+                                      icon=":material/autorenew:",
+                                      help="See a different meal next to this one, and keep the one you prefer."):
+                        propose(plan, items, d, slot, preferences_text)
 
             with st.container(key=f"card_day_{d}"):
                 left, right = st.columns([2.6, 1.3], vertical_alignment="center")
@@ -1174,8 +1293,11 @@ def show_week(plan, items):
                                 icon=":material/autorenew:",
                                 help="See a different plan for this whole day next to the current one, and keep the one you prefer."):
                     propose(plan, items, d, None, preferences_text)
-                st.markdown(day_totals_table(day[MACROS].sum(), targets, nutrients.loc[d] if d in nutrients.index else None, micros),
-                            unsafe_allow_html=True)
+                day_nutrients = nutrients.loc[d] if d in nutrients.index else None
+                st.markdown(day_totals_table(day[MACROS].sum(), targets, day_nutrients, micros), unsafe_allow_html=True)
+                warning = day_warning(day[MACROS].sum(), targets, day_nutrients, micros)
+                if warning:
+                    st.warning(warning, icon=":material/info:")
 
 
 @st.cache_data(show_spinner="Preparing the PDF...", max_entries=20)
@@ -1187,7 +1309,7 @@ def plan_pdf(plan_info, items, user_name, printed=None):
 
 def show_overview(plan, items):
     slots = plan_slots(items)
-    overview = (items.groupby(["day_index", "day", "slot"])["name"].apply(lambda s: " + ".join(n.split(",")[0] for n in s))
+    overview = (items.groupby(["day_index", "day", "slot"])["name"].apply(lambda s: " + ".join(split_name(n)[0] for n in s))
                 .unstack("slot")[slots].reset_index(level=0, drop=True))
     with st.container(key="card_overview"):
         left, b1, b2 = st.columns([2.4, 1.3, 1], vertical_alignment="center")
@@ -1274,13 +1396,17 @@ def page_nutrients(plan, items, foods):
 
 
 # --- Shopping page (Feature #3) ----------------------------------------------------------------------------------
+def save_shopping_tick(plan_id, item, key):
+    db.set_shopping_tick(plan_id, item, st.session_state[key])
+
+
 def page_shopping(plan, items, foods):
     """The week's shopping list, grouped by shop section, with tick boxes and downloads."""
     head, d1, d2 = st.columns([3, 1, 1], vertical_alignment="bottom")
     with head:
         page_header(f"Week {plan['week_number']}", "Shopping list",
                     "Everything for this week's plan. Rice, pasta, beans and meat show the approximate raw or dry amount to "
-                    "buy. Ticks last while this page is open.")
+                    "buy. Ticks are saved with this week's plan.")
     skip = st.session_state.get(f"shop_skip_{plan['id']}", False)
     shop = shopping_list(items, foods, skip_eaten=skip)
     title = f"NutriPlan shopping list - week {plan['week_number']}"
@@ -1294,10 +1420,18 @@ def page_shopping(plan, items, foods):
     def item_key(r):
         return f"shopitem_{plan['id']}_{r.item}_{r.label}"
 
+    def item_name(r):  # how the tick is saved: the item and its label, the same on every device
+        return f"{r.item}|{r.label}"
+
+    saved = db.shopping_ticks(plan["id"])
+
+    def is_ticked(r):
+        return bool(st.session_state.get(item_key(r), item_name(r) in saved))
+
     with st.container(key="card_basket"):
         left, right = st.columns([2, 1], vertical_alignment="center")
         if not shop.empty:
-            ticked = sum(bool(st.session_state.get(item_key(r))) for r in shop.itertuples())
+            ticked = sum(is_ticked(r) for r in shop.itertuples())
             left.progress(ticked / len(shop), text=f"**{ticked} of {len(shop)} in the basket** · {len(shop) - ticked} left")
         right.toggle("Leave out meals already eaten", key=f"shop_skip_{plan['id']}")
     if shop.empty:
@@ -1316,7 +1450,8 @@ def page_shopping(plan, items, foods):
             for r in rows.itertuples():
                 extra = " · ".join(x for x in (r.label, r.note) if x)
                 st.checkbox(f"**{r.item}** · {format_amount(r.grams)}" + (f"  \n:gray[{extra}]" if extra else ""),
-                            key=item_key(r))
+                            value=item_name(r) in saved, key=item_key(r), on_change=save_shopping_tick,
+                            args=(plan["id"], item_name(r), item_key(r)))
 
 
 # --- Progress page: finish the week, weight (Feature #6), what was learned ------------------------------------------
@@ -1497,10 +1632,28 @@ def page_progress(plan, items, user_id, foods, emb):
 
 
 def new_week_plan(user_id, profile, foods, emb):
-    """Build and save a new week for a user from their profile, keeping what earlier weeks taught us."""
+    """Build this week's plan from the profile, keeping what earlier weeks taught us. An unfinished week is rebuilt
+    in place (same week number); a new week starts only after "Finish week" (or for the very first plan)."""
+    current = db.latest_plan(user_id)
     taste, penalties = learned_inputs(user_id, foods)
     plan, targets, prefs, seed, taste = build_plan(profile, foods, emb, taste, penalties)
-    db.save_plan(user_id, plan, targets, prefs, seed, taste)
+    if current and not current["finished"]:
+        db.replace_plan(current["id"], plan, targets, prefs, seed, taste)
+        forget_plan_widgets(current["id"])
+    else:
+        db.save_plan(user_id, plan, targets, prefs, seed, taste)
+
+
+def forget_plan_widgets(plan_id):
+    """The plan's meals were replaced: its ticks, swap pickers, shopping ticks and an open comparison belong to the
+    old meals, so the widgets start again from the database."""
+    kinds = ("eat", "skip", "swap", "shopitem", "shop_skip", "unanswered")
+    exact = {f"{k}_{plan_id}" for k in kinds}
+    prefixes = tuple(f"{k}_{plan_id}_" for k in kinds)  # the trailing _ keeps plan 1 from matching plan 12
+    for k in [k for k in st.session_state if str(k) in exact or str(k).startswith(prefixes)]:
+        del st.session_state[k]
+    if st.session_state.get("proposal", {}).get("plan_id") == plan_id:
+        del st.session_state["proposal"]
 
 
 def no_plan_yet():
@@ -1536,8 +1689,7 @@ def save_profile(submitted, foods, emb):
 
 
 def main():
-    foods, emb = load_resources()
-    db.init_db()
+    foods, emb = load_resources()  # this also sets up the database, once per server, not on every click
     st.html(CSS + (DARK_CSS if is_dark() else ""))
     if st.session_state.pop("scroll_top", False):
         st.html(SCROLL_TOP_JS, unsafe_allow_javascript=True)
@@ -1549,6 +1701,7 @@ def main():
         st.html(ICON_A11Y_JS, unsafe_allow_javascript=True)
 
     user_id = current_user_id()
+    write_cookie()
     user = db.get_user(user_id) if user_id else None
     if user is None:
         submitted = signed_out_page()

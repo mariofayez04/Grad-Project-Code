@@ -147,8 +147,12 @@ def test_signup_waiting_for_email_confirmation_is_explained(monkeypatch):
 
 
 def test_old_profile_moves_to_supabase(supabase):
-    uid = db.save_user(person())                                       # a profile from before PINs and emails
-    assert db.verify_login("Mona", "") == ("needs_email", uid)
+    uid = db.save_user(person())                                       # a profile from before emails, with a PIN
+    salt = "ab" * 16
+    with db.connect() as con:
+        con.execute("UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?", (db._hash_secret("4821", salt), salt, uid))
+    assert db.verify_login("Mona", "") == ("wrong", None)
+    assert db.verify_login("Mona", "4821") == ("needs_email", uid)
     db.set_credentials(uid, "mona@example.com", PASSWORD)
     assert supabase.users["mona@example.com"][0] == db._read_sql("SELECT auth_id FROM users")["auth_id"][0]
     assert db.verify_login("mona@example.com", PASSWORD) == ("ok", uid)

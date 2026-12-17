@@ -56,6 +56,7 @@ NOT_TRIGGERS = {
         r"(coconut|almond|soy|rice|oat|cashew|hemp)\s+(milk|cream|beverage)",
         r"cream\s+of\s+(tartar|wheat|rice)", r"milk[- ]free", r"dairy[- ]free", r"butter\s*beans?",
         r"peanut butter", r"milkfish",
+        r"(nutmeg|ucuhuba|cocoa|shea|mango|kokum|illipe)\s+butter",  # plant fats called "butter": no dairy
     ],
     "egg": [r"egg[- ]free", r"egg\s*plant"],
     "tree_nut": [r"water\s*chestnuts?", r"nutmeg", r"coconut", r"nut[- ]free", r"butternut", r"doughnuts?", r"peanuts?"],

@@ -193,3 +193,19 @@ def target_text(target, unit):
     if not has_target(target):
         return ""
     return ("≥ " if target["kind"] == "min" else "≤ ") + fmt(target["value"], unit)
+
+
+DAY_OFF_SHARE = 0.10  # a day more than 10% off its calorie target gets a note under its totals
+
+def day_warning(tot, targets, nutrients, micros):
+    """A plain note when a day has drifted away from its targets (after swaps, a new meal, typed foods)."""
+    notes = []
+    off = (tot["calories"] - targets["calories"]) / max(targets["calories"], 1)
+    if abs(off) > DAY_OFF_SHARE:
+        notes.append(f"{abs(off):.0%} {'over' if off > 0 else 'under'} your calorie target")
+    limit = (micros or {}).get("sodium_mg", {}).get("value")
+    if limit and nutrients is not None and nutrients.get("sodium_mg", 0) > limit:
+        notes.append(f"over the sodium limit ({nutrients['sodium_mg']:,.0f} of {limit:,.0f} mg)")
+    if notes:
+        return ("This day is now " + " and ".join(notes) + ". Swap a food back, or press "
+                "New version of this day for a day planned to fit.")

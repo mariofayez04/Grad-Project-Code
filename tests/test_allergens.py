@@ -21,6 +21,11 @@ CASES = [
     ("Pasta, gluten-free, corn, cooked", "Cereal Grains and Pasta", [], ["wheat", "gluten"]),
     ("Tortillas, ready-to-bake or -fry, corn", "Baked Products", [], ["wheat"]),
     ("Cream of tartar", "Baked Products", [], ["milk"]),
+    ("Oil, nutmeg butter", "Fats and Oils", [], ["milk"]),                      # plant fats named "butter"
+    ("Oil, ucuhuba butter", "Fats and Oils", [], ["milk"]),
+    ("Oil, corn, peanut, and olive", "Fats and Oils", ["peanut"], []),
+    # Kept on purpose: "without peanuts" mixed nuts are often made where peanuts are, so a peanut allergy still skips them
+    ("Nuts, mixed nuts, oil roasted, without peanuts, lightly salted", "Nut and Seed Products", ["peanut", "tree_nut"], []),
     ("Squash, winter, butternut, cooked, baked", "Vegetables and Vegetable Products", [], ["milk", "tree_nut"]),
     ("Beans, kidney, red, mature seeds, cooked", "Legumes and Legume Products", [], ["milk", "wheat"]),
     ("Crustaceans, shrimp, cooked", "Finfish and Shellfish Products", ["shellfish"], ["fish"]),

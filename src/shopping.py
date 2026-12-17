@@ -15,6 +15,7 @@ import re
 import pandas as pd
 
 from src.embeddings import embed_text
+from src.planner import split_name
 
 SECTIONS = ["🥩 Meat & poultry", "🐟 Fish & seafood", "🥚 Eggs & dairy", "🍞 Bread & cereals", "🍚 Rice, pasta & grains",
             "🫘 Beans & lentils", "🥦 Vegetables", "🍎 Fruits", "🥜 Nuts & seeds", "🫒 Oils & fats",
@@ -75,6 +76,8 @@ def shop_name(description, category):
     if category == "Fats and Oils" and re.match(r"oil\b", description, re.I):
         return "Cooking oil"
     parts = [p.strip() for p in embed_text(description).split(",")]
+    if len(parts) > 1 and parts[0].lower() in ("fish", "crustaceans", "mollusks"):  # 'Crustaceans, shrimp' -> 'Shrimp'
+        parts = [parts[1][:1].upper() + parts[1][1:]] + parts[2:]
     parts = [parts[0]] + [p.lower() for p in parts[1:] if p and not PLATE_WORDS_RE.search(p)]  # "Swiss" = "swiss"
     if category in VARIETY_CATEGORIES:
         parts = [parts[0]] + [p for p in parts[1:] if not VARIETY_RE.match(p)]
@@ -142,7 +145,9 @@ def shopping_list(items, foods, skip_eaten=False):
     out = (df.groupby(["section_i", "item", "label"], as_index=False)
              .agg(grams=("grams", "sum"), plate_g=("plate_g", "sum"), meals=("meal", "nunique")))
     out["section"] = out["section_i"].map(lambda i: SECTIONS[i])
-    oils = df.loc[df["item"] == "Cooking oil", "description"].str.split(",").str[1].str.strip().value_counts().index[:3]
+    # the oils' own titles ("olive oil", "corn, peanut and olive oil"), not the word after the first comma
+    oils = (df.loc[df["item"] == "Cooking oil", "description"].map(lambda d: split_name(embed_text(d))[0].lower())
+            .value_counts().index[:3])
     out["note"] = [f"≈ {max(1, round(g / EGG_GRAMS))} eggs" if item == "Eggs" else
                    f"≈ {round(g / OIL_DENSITY / 10) * 10:.0f} ml, any kind (e.g. {', '.join(oils)})" if item == "Cooking oil" else ""
                    for g, item in zip(out["grams"], out["item"])]
