@@ -1040,3 +1040,5 @@ A code review plus a second model's review gave a list of 21 points, fixed one g
 
 **Report:** security paragraph (7-day cookie, longer locks), Table 4-4, test count, figures 4-8 (meal cards), 4-12 (shopping list) and 5-1 (test run); chapter word count unchanged.
 **Presentation:** test count, security card and notes, testing card, shopping notes, the two screenshots.
+
+**Live check (2026-12-17, signed out):** commit `7c97504` is live. The sign-in box says "You stay signed in on this device for 7 days"; an empty sign-in asks for both fields; the sign-up form with age 150 and nothing else lists all six problems at once (no account made); screen readers get the 16 radio option names and the Health focus labels without `**`; the page only loads from the site and Google Fonts; Dark mode flips both ways and the switch follows. Not yet checked live (needs the owner's sign-in): the sign-in cookie after a reload, saved shopping ticks and the swap popover.
