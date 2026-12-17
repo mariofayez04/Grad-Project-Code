@@ -75,6 +75,9 @@ SLOT_SVG = {"breakfast": "sun", "morning_snack": "apple", "lunch": "bowl", "snac
 
 CSS = """
 <style>
+/* No scroll anchoring: while Streamlit reruns, the page briefly grows, and the browser kept the view "anchored"
+   by scrolling, so after a click (open Swap a food, tick Eaten) the page landed at the bottom. */
+[data-testid="stMain"], [data-testid="stMain"] * { overflow-anchor: none; }
 :root { --card: #FFFFFF; --line: #E3E8E1; --line2: #EEF1ED; --ink: #15201C; --ink2: #3A4641; --muted: #5B6863;
         --muted2: #4A5852; --faint: #6A7671; --green: #1E5B48; --accent-bg: #1E5B48; --onaccent: #FFFFFF; --green-soft: #E6F0EA;
         --green-ink: #1A4D3D; --mint: #BFD8C9; --wash: #F7F9F6; --select-bg: #F3F8F5; --btn-line: #D5DDD3;
