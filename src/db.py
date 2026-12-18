@@ -601,21 +601,33 @@ def save_plan(user_id, plan, targets, prefs, seed=None, taste_vector=None):
         return plan_id
 
 
-def replace_plan(plan_id, plan, targets, prefs, seed=None, taste_vector=None):
+def replace_plan(plan_id, plan, targets, prefs, seed=None, taste_vector=None, blocked_ids=()):
     """Put a new WeekPlan into an existing (unfinished) plan: same id and week number, new targets, foods and
     answers. Used when the person rebuilds this week (new profile, new weight, new allergies). Only "Finish week"
-    starts a new week. Swaps, choices and the rating of the week stay: they are still what the person told us."""
+    starts a new week. Swaps, choices and the rating of the week stay: they are still what the person told us.
+    A meal already marked Eaten or Skipped is kept as it is: it already happened, and Progress counts it. Only the
+    meals with no answer yet get the new foods. A meal with a food in blocked_ids (a new allergy, or a food the person
+    now avoids) is replaced all the same, so it can't stay on the page or the shopping list."""
     with connect() as con:
         # a rebuilt week has a new shopping list, so the old ticks go too
         con.execute("UPDATE plans SET seed = ?, targets_json = ?, prefs_json = ?, taste_vector = ?, shopping_ticked = '[]' WHERE id = ?",
                     (seed, json.dumps(asdict(targets)), json.dumps(prefs.summary()),
                      None if taste_vector is None else np.asarray(taste_vector, dtype=np.float32).tobytes(), plan_id))
-        con.execute("DELETE FROM plan_items WHERE plan_id = ?", (plan_id,))
+        rows = con.execute("SELECT day_index, slot, fdc_id, eaten FROM plan_items WHERE plan_id = ?", (plan_id,)).fetchall()
+        blocked = {int(i) for i in blocked_ids}
+        meals = {}
+        for r in rows:
+            meals.setdefault((int(r["day_index"]), r["slot"]), []).append(r)
+        answered = {m for m, items in meals.items()
+                    if all(r["eaten"] is not None for r in items) and not any(int(r["fdc_id"]) in blocked for r in items)}
+        con.executemany("DELETE FROM plan_items WHERE plan_id = ? AND day_index = ? AND slot = ?",
+                        [(plan_id, d, sl) for d, sl in meals if (d, sl) not in answered])
         con.executemany(
             "INSERT INTO plan_items (plan_id, day_index, day, slot, fdc_id, name, grams, calories, protein_g, carbs_g, fat_g) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(plan_id, int(r.day_index), r.day, r.slot, int(r.fdc_id), r.name, float(r.grams), float(r.calories),
-              float(r.protein_g), float(r.carbs_g), float(r.fat_g)) for r in plan.to_dataframe().itertuples()])
+              float(r.protein_g), float(r.carbs_g), float(r.fat_g)) for r in plan.to_dataframe().itertuples()
+             if (int(r.day_index), r.slot) not in answered])
 
 
 def latest_plan(user_id):
@@ -665,15 +677,19 @@ def skip_unanswered(plan_id):
 
 def replace_item(item_id, item):
     """Swap one food of a plan for another (a planner.MealItem). The meal's eaten state is kept and the
-    swap is recorded, so next week's plan learns that the replaced food was not wanted."""
+    swap is recorded, so next week's plan learns that the replaced food was not wanted. Returns False (and changes
+    nothing) if the food is no longer in the plan: the week was rebuilt, or the meal replaced, in another tab."""
     with connect() as con:
         old = con.execute("SELECT plan_id, day_index, slot, fdc_id, name FROM plan_items WHERE id = ?", (item_id,)).fetchone()
+        if old is None:
+            return False
         con.execute("INSERT INTO swaps (plan_id, day_index, slot, old_fdc_id, old_name, new_fdc_id, created_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (old["plan_id"], old["day_index"], old["slot"], old["fdc_id"], old["name"],
                                                      int(item.fdc_id), _now()))
         con.execute("UPDATE plan_items SET fdc_id = ?, name = ?, grams = ?, calories = ?, protein_g = ?, carbs_g = ?, "
                     "fat_g = ? WHERE id = ?", (int(item.fdc_id), item.name, float(item.grams), float(item.calories),
                                                float(item.protein_g), float(item.carbs_g), float(item.fat_g), item_id))
+    return True
 
 
 def user_swaps(user_id, finished_only=True):

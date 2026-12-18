@@ -89,7 +89,7 @@ The port is bound to `127.0.0.1`, so only this PC can reach the app.
 ## Tests and evaluation
 
 ```bash
-python -m pytest tests -q     # 344 tests (~7 min)
+python -m pytest tests -q     # 347 tests (~7 min)
 python -m src.evaluate        # writes data/evaluation/results.md (~10-15 min)
 python -m src.simulate        # feedback-loop experiment only
 python -m src.heldout         # held-out sentences only
@@ -153,6 +153,11 @@ Notes:
 
 To run the tests on Postgres, point them at a throwaway database (every test wipes it), never at the live project:
 `TEST_DATABASE_URL=postgresql://... python -m pytest tests -q`
+
+To check the live Supabase database without changing it, put its connection string in the terminal and run
+`python -m src.check_supabase`. The connection is read-only, and it prints only counts and pass / fail lines: the
+tables and columns, the indexes, row level security, no public read access, no orphan rows, one open week per user,
+and no test accounts left.
 
 ## Deploy for free (Hugging Face Spaces)
 

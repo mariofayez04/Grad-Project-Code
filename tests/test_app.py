@@ -102,12 +102,68 @@ def test_replace_plan_keeps_the_week(temp_db, week):
     assert saved["id"] == pid and saved["week_number"] == 1 and len(db.list_plans(uid)) == 1
     assert saved["seed"] == 2 and saved["targets"]["calories"] == targets.calories
     items = db.plan_items(pid)
-    assert len(items) == len(plan.to_dataframe()) and items["eaten"].isna().all()
+    lunch = items[(items["day_index"] == 0) & (items["slot"] == "lunch")]
+    assert (lunch["eaten"] == 1).all()                     # the answered meal stays
+    assert items.drop(lunch.index)["eaten"].isna().all()   # every other meal is new, with no answer
     assert len(db.user_swaps(uid, finished_only=False)) == 1 and len(db.user_choices(uid, finished_only=False)) == 1
 
 
+def test_rebuild_keeps_eaten_and_skipped_meals(temp_db, week):
+    """A rebuild in the middle of the week keeps what the person already answered (Progress counts it) and puts new
+    foods only in the meals with no answer."""
+    from src.embeddings import FoodEmbeddings
+    from src.planner import generate_week_plan
+    user, plan, targets, prefs = week
+    uid = db.save_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs, seed=1)
+    db.set_meal_eaten(pid, 0, "breakfast", True)
+    db.set_meal_eaten(pid, 1, "dinner", False)
+    before = db.plan_items(pid)
+    kept = before[((before["day_index"] == 0) & (before["slot"] == "breakfast"))
+                  | ((before["day_index"] == 1) & (before["slot"] == "dinner"))]
+    foods = pd.read_csv(FOODS_CLEAN)
+    plan2 = generate_week_plan(user, foods=foods, embeddings=FoodEmbeddings(foods), seed=99)[0]
+    db.replace_plan(pid, plan2, targets, prefs, seed=99)
+    after = db.plan_items(pid)
+    answered = after[after["eaten"].notna()]
+    assert sorted(answered["fdc_id"]) == sorted(kept["fdc_id"])
+    assert len(answered) == len(kept)
+    assert answered.groupby(["day_index", "slot"])["eaten"].first().to_dict() == {(0, "breakfast"): 1, (1, "dinner"): 0}
+    new = plan2.to_dataframe()
+    new = new[~(((new["day_index"] == 0) & (new["slot"] == "breakfast")) | ((new["day_index"] == 1) & (new["slot"] == "dinner")))]
+    assert len(after) == len(kept) + len(new)
+
+
+def test_rebuild_replaces_an_answered_meal_with_a_blocked_food(temp_db, week):
+    """After a new allergy, an answered meal that holds the blocked food is rebuilt anyway."""
+    user, plan, targets, prefs = week
+    uid = db.save_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs, seed=1)
+    db.set_meal_eaten(pid, 0, "breakfast", True)
+    db.set_meal_eaten(pid, 0, "lunch", True)
+    items = db.plan_items(pid)
+    bad = int(items[(items["day_index"] == 0) & (items["slot"] == "breakfast")]["fdc_id"].iloc[0])
+    db.replace_plan(pid, plan, targets, prefs, blocked_ids=[bad])
+    after = db.plan_items(pid)
+    breakfast = after[(after["day_index"] == 0) & (after["slot"] == "breakfast")]
+    assert breakfast["eaten"].isna().all()                 # rebuilt: no answer
+    assert (after[(after["day_index"] == 0) & (after["slot"] == "lunch")]["eaten"] == 1).all()
+
+
+def test_swap_of_a_food_that_is_gone_changes_nothing(temp_db, week):
+    """A page from before a rebuild (another tab) may swap a food that is no longer in the plan: no crash, no change."""
+    from src.planner import MealItem
+    user, plan, targets, prefs = week
+    uid = db.save_user(user)
+    pid = db.save_plan(uid, plan, targets, prefs)
+    before = db.plan_items(pid)
+    assert db.replace_item(10**9, MealItem(123, "Test food", 150.0, 200.0, 20.0, 10.0, 5.0)) is False
+    assert db.plan_items(pid).equals(before) and db.user_swaps(uid, finished_only=False).empty
+
+
 def test_app_profile_rebuilds_this_week_until_it_is_finished(temp_db, week):
-    """Generate on the Profile page rebuilds the unfinished week (same number); after Finish week it plans week 2."""
+    """Generate on the Profile page rebuilds the unfinished week (same number, answered meals kept); after Finish
+    week it plans week 2."""
     from streamlit.testing.v1 import AppTest
     user, plan, targets, prefs = week
     uid = new_user(user)
@@ -121,7 +177,8 @@ def test_app_profile_rebuilds_this_week_until_it_is_finished(temp_db, week):
     button(at, "Generate my weekly plan").click().run()
     assert not at.exception
     assert [p["week_number"] for p in db.list_plans(uid)] == [1] and db.latest_plan(uid)["id"] == pid
-    assert not at.checkbox(key=f"eat_{pid}_0_breakfast").value     # the new meals have no answers yet
+    assert at.checkbox(key=f"eat_{pid}_0_breakfast").value         # the eaten meal stays eaten
+    assert not at.checkbox(key=f"eat_{pid}_0_lunch").value         # the other meals are new, with no answers yet
     db.mark_plan_finished(pid)
     at.session_state["goto"] = "Profile"
     at.run()

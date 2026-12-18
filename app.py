@@ -1027,7 +1027,10 @@ def on_answer(plan_id, day_index, slot, key, other, value):
 
 
 def do_swap(item_id, new_item, picker_key):
-    db.replace_item(item_id, new_item)
+    if not db.replace_item(item_id, new_item):
+        # this page showed an older version of the plan (rebuilt or changed in another tab): show the current one
+        st.toast("Your plan changed in another tab, so this page now shows the current plan. Nothing was swapped.",
+                 icon=":material/sync:")
     for k in [k for k in st.session_state if str(k).startswith(picker_key)]:
         del st.session_state[k]  # reset the picker, page and search box
     st.session_state[f"{picker_key}_open"] = False  # and close the popover: the swap is done
@@ -1528,7 +1531,7 @@ def show_weight(plan, user_id, foods, emb):
         if abs(current.calories - t["calories"]) >= TARGET_CHANGE_KCAL:
             st.info(f"With your latest weight ({user['weight_kg']:.1f} kg) your daily target is **{current.calories:,} kcal** "
                     f"(this week's plan uses {t['calories']:,} kcal). Next week's plan uses it automatically, or you can "
-                    "rebuild this week now.")
+                    "rebuild this week now. Meals you already marked Eaten or Skipped stay as they are.")
             if st.button("Rebuild this week with my new targets", key="rebuild_week", icon=":material/autorenew:"):
                 with st.spinner("Building your 7-day plan..."):
                     new_week_plan(user_id, profile_of(user), foods, emb)
@@ -1636,12 +1639,14 @@ def page_progress(plan, items, user_id, foods, emb):
 
 def new_week_plan(user_id, profile, foods, emb):
     """Build this week's plan from the profile, keeping what earlier weeks taught us. An unfinished week is rebuilt
-    in place (same week number); a new week starts only after "Finish week" (or for the very first plan)."""
+    in place (same week number), keeping the meals already marked Eaten or Skipped; a new week starts only after
+    "Finish week" (or for the very first plan)."""
     current = db.latest_plan(user_id)
     taste, penalties = learned_inputs(user_id, foods)
     plan, targets, prefs, seed, taste = build_plan(profile, foods, emb, taste, penalties)
     if current and not current["finished"]:
-        db.replace_plan(current["id"], plan, targets, prefs, seed, taste)
+        blocked = apply_to_foods(foods, prefs)[1]["fdc_id"]  # answered meals with these foods are rebuilt too
+        db.replace_plan(current["id"], plan, targets, prefs, seed, taste, blocked_ids=blocked)
         forget_plan_widgets(current["id"])
     else:
         db.save_plan(user_id, plan, targets, prefs, seed, taste)

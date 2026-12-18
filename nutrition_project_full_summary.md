@@ -1042,3 +1042,17 @@ A code review plus a second model's review gave a list of 21 points, fixed one g
 **Presentation:** test count, security card and notes, testing card, shopping notes, the two screenshots.
 
 **Live check (2026-12-17, signed out):** commit `7c97504` is live. The sign-in box says "You stay signed in on this device for 7 days"; an empty sign-in asks for both fields; the sign-up form with age 150 and nothing else lists all six problems at once (no account made); screen readers get the 16 radio option names and the Health focus labels without `**`; the page only loads from the site and Google Fonts; Dark mode flips both ways and the switch follows. Signed in by the owner: the sign-in cookie keeps you signed in after a reload with no token in the address; a shopping tick stays after a reload (ticked and unticked again); the swap popover opens below Eaten / Skipped with no tooltip. That check found the page jump of point 21.
+
+### 17.21 Full re-test and two fixes (2026-12-17)
+
+**Re-tested:** all tests (344, then 347 with the new ones) on SQLite; the Docker image built and ran (non-root user, both models loaded offline, a test user got a 28-meal plan, then the container and image were removed); all 5 live pages open with no errors and no console errors; GitHub main matches the local copy, and no password, key or database address is in any of the 47 commits; the Supabase keep-alive job passed all 3 runs.
+
+**Report length:** Chapters 1-6 are 10,180 words (tables and captions included), 180 over 10,000. Kept as it is (owner's decision).
+
+**Fix 1: a rebuild kept no answers.** Saving the profile mid-week, "Rebuild this week with my new targets" or a new allergy rebuilt every meal, so the Eaten / Skipped ticks were lost (8 eaten meals became 0) and Progress lost those days. Now `db.replace_plan` keeps every meal that has an answer and puts new foods only in the meals with none. A kept meal with a food the new profile blocks (`blocked_ids`, from `apply_to_foods`) is rebuilt anyway, so a new allergy can't stay on the page or the shopping list. The rebuild message says that answered meals stay.
+
+**Fix 2: a swap from an old tab crashed.** After a rebuild in another tab, Swap a food in the old tab hit a food id that no longer exists (`TypeError` in `replace_item`). Now `replace_item` returns False and changes nothing, and the page shows a message and the current plan.
+
+**Supabase check (`python -m src.check_supabase`):** read-only (the connection refuses writes) and prints no personal data. 17 checks: tables and columns (SCHEMA + MIGRATIONS, so the new `shopping_ticked` too), indexes, row level security, no public read access for `anon` / `authenticated`, no orphan meals or plans, at most one open week per user, every email account can sign in, no test accounts, valid shopping ticks. Tested on a throwaway Postgres 17: 17 of 17 pass on a healthy database, and a dropped column or disabled row level security fails with exit code 1. **Not yet run on the real Supabase:** its connection string isn't on this PC (set it in a terminal, then run the command).
+
+**Tests:** `test_rebuild_keeps_eaten_and_skipped_meals`, `test_rebuild_replaces_an_answered_meal_with_a_blocked_food`, `test_swap_of_a_food_that_is_gone_changes_nothing`; two older tests now expect answered meals to stay. 347 pass. Not yet committed or pushed.
