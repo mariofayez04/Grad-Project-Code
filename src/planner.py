@@ -508,11 +508,16 @@ class MealPlanner:
         if self.dish_bonus is not None and slot in DISH_TEMPLATES:
             templates.append((DISH_TEMPLATES[slot], self.dish_bonus))
         best = None
-        for components, bonus in templates:
-            found = self._best_combo(slot, components, target, used_ids, used_bases_week, used_bases_today,
-                                     exclude_ids, pace, allowance, bonus)
-            if found and (best is None or found[0] > best[0]):
-                best = found
+        # The best few of each part can all clash (five kinds of tofu with five kinds of beans), and then no combination
+        # is allowed. The meal must not come out empty, so only then look again without the clashing foods.
+        for drop in (None, "side legumes", "legumes and cereal"):
+            for components, bonus in templates:
+                found = self._best_combo(slot, components, target, used_ids, used_bases_week, used_bases_today,
+                                         exclude_ids, pace, allowance, bonus, drop)
+                if found and (best is None or found[0] > best[0]):
+                    best = found
+            if best is not None:
+                break
         if best is None:
             return Meal(slot, [], target)
         _, options, combo, grams = best
@@ -529,19 +534,31 @@ class MealPlanner:
         return Meal(slot, items, target)
 
     def _best_combo(self, slot, components, target, used_ids, used_bases_week, used_bases_today, exclude_ids, pace,
-                    allowance, bonus):
-        """Best (value, options, combo, grams) for one meal template, or None."""
+                    allowance, bonus, drop=None):
+        """Best (value, options, combo, grams) for one meal template, or None. drop: see _clashing."""
         caps = [n for n in (allowance or {}) if n in self.caps]
         options = []
-        for comp in components:
-            cands = self._candidates(slot, comp, used_ids, used_bases_week, used_bases_today, exclude_ids, pace)
+        for k, comp in enumerate(components):
+            skip = exclude_ids if drop is None else exclude_ids | self._clashing(slot, comp, drop, first=k == 0)
+            cands = self._candidates(slot, comp, used_ids, used_bases_week, used_bases_today, skip, pace)
             if not cands.empty:
                 options.append(cands)
             elif comp.name == "dish":  # no dish allowed today (allergies, already eaten...)
                 return None
-        if not options:
-            return None
+        best = self._search_combos(slot, options, target, caps, allowance) if options else None
+        return None if best is None else (best[0] + bonus, options, best[1], best[2])
 
+    def _clashing(self, slot, component, drop, first):
+        """Foods combo_allowed turns down next to each other: beans and soy (kept in the meal's first part when only
+        the sides give way), and at breakfast cereal, which needs milk or yogurt."""
+        pool = self.pools[(slot, component.name)]
+        legumes = not (first and drop == "side legumes")
+        return frozenset(f for f, d, r in zip(pool["fdc_id"], pool["description"], pool["meal_role"])
+                         if (legumes and legume_like(d, r)) or (drop == "legumes and cereal" and slot == "breakfast"
+                                                                and re.match(r"(cereals|oats|granola)", d, re.I)))
+
+    def _search_combos(self, slot, options, target, caps, allowance):
+        """Best (value, combo, grams) over every combination of the candidates, or None if none is allowed."""
         arrays = [(o[MACROS].to_numpy(float), o["_lo"].to_numpy(float), o["_hi"].to_numpy(float) * self.portion_scale,
                    o["_final"].to_numpy(float), o["base_name"].to_numpy(), o[caps].to_numpy(float),
                    o["description"].to_numpy(), o["meal_role"].to_numpy()) for o in options]
@@ -573,9 +590,7 @@ class MealPlanner:
             value -= W_BULK * max(0.0, grams.sum() - MEAL_GRAMS[slot]) / MEAL_GRAMS[slot]  # too much food to finish
             if best is None or value > best[0]:
                 best = (value, combo, grams)
-        if best is None:
-            return None
-        return best[0] + bonus, options, best[1], best[2]
+        return best
 
     def _set_portion_scale(self, daily):
         # Bigger eaters get bigger maximum portions, within reason. Past that the planner chooses denser foods.
@@ -611,16 +626,28 @@ class MealPlanner:
         return {n: 0.0 if got[n] >= self.nut_targets[n]["value"] * share_by_end else 1.0 for n in self.encouraged}
 
     def _plan_day(self, day_name, daily, used_ids, used_bases_week, exclude_ids=frozenset(), avoid_bases=(),
-                  meals_per_day=DEFAULT_MEALS):
-        """avoid_bases: base foods treated as already eaten today (not served again, except cooking fat)."""
+                  meals_per_day=DEFAULT_MEALS, kept=None):
+        """avoid_bases: base foods treated as already eaten today (not served again, except cooking fat).
+        kept: {slot: that meal's plan items} that stay as they are; only the other meals are planned, for what those
+        leave of the day (at least half of each meal's usual share)."""
         day = DayPlan(day_name)
         remaining = dict(daily)
         remaining_share, done_share = 1.0, 0.0
         used_today = set(avoid_bases)
         got = {n: 0.0 for n in self.encouraged | set(self.caps)}
-        for slot, share in meal_split(meals_per_day).items():
+        split = {slot: share for slot, share in meal_split(meals_per_day).items() if slot not in (kept or {})}
+        if kept:
+            for meal in kept.values():
+                self._use(meal["fdc_id"], used_ids, used_bases_week, used_today)
+                for n, v in self._nutrients_of(meal["fdc_id"], meal["grams"]).items():
+                    got[n] += v
+                for m in MACROS:
+                    remaining[m] -= float(meal[m].sum())
+            remaining_share = sum(split.values())
+            done_share = 1.0 - remaining_share
+        for slot, share in split.items():
             # This slot's share of whatever is still left of the day.
-            target = {m: max(remaining[m] * share / remaining_share, 1.0) for m in MACROS}
+            target = {m: max(remaining[m] * share / remaining_share, 0.5 * daily[m] * share if kept else 1.0, 1.0) for m in MACROS}
             meal = self.plan_meal(slot, target, used_ids, used_bases_week, used_today, exclude_ids,
                                   self._pace(got, done_share + share), self._allowance(got, done_share + share))
             day.meals.append(meal)
@@ -633,13 +660,15 @@ class MealPlanner:
             done_share += share
         return day
 
-    def plan_week(self, targets):
-        """targets: calculator.NutritionTargets"""
+    def plan_week(self, targets, kept=None):
+        """targets: calculator.NutritionTargets; kept: {day_index: {slot: plan items}} for a week that is rebuilt
+        around the meals already marked Eaten or Skipped (those slots are left out of the new plan)."""
         daily = daily_targets(targets)
         self._set_portion_scale(daily)
         used_ids, used_bases_week = {}, {}
         n = getattr(targets, "meals_per_day", DEFAULT_MEALS)
-        days = [self._plan_day(day_name, daily, used_ids, used_bases_week, meals_per_day=n) for day_name in DAYS]
+        days = [self._plan_day(day_name, daily, used_ids, used_bases_week, meals_per_day=n, kept=(kept or {}).get(d))
+                for d, day_name in enumerate(DAYS)]
         return WeekPlan(days, daily)
 
     def replan_meal(self, items, day_index, slot, daily, meals_per_day=DEFAULT_MEALS):

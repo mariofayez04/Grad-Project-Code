@@ -36,6 +36,7 @@ import pandas as pd
 
 from src.allergens import ALLERGEN_TRIGGERS, GLUTEN_EXTRA, tag_allergens
 from src.config import FOODS_CLEAN, NER_MODEL
+from src.lazy import load_once
 
 # --- cue phrases ------------------------------------------------------------------------------------
 # Matched longest-first, so "don't like" wins over "like" and "not into" wins over "into".
@@ -88,7 +89,7 @@ DIETS = {
 NOT_FOOD = {"intolerant", "vegetarian", "vegan", "veg", "halal", "allergic", "allergy", "allergies", "food", "foods",
             "meal", "meals", "breakfast", "lunch", "dinner", "snack", "snacks", "diet", "free", "please", "intolerance",
             "allergist", "doctor", "dietitian", "dietician", "nutritionist", "hospital", "emergency", "epipen",
-            "hive", "hives", "rash", "throat", "stomach", "lip", "lips"}
+            "hive", "hives", "rash", "throat", "stomach", "lip", "lips", "it", "them", "they", "those", "these", "that", "this"}
 
 # Health wording. A body reaction blocks the food it is said about, whatever else the sentence says.
 REACTION_RE = re.compile(
@@ -102,6 +103,10 @@ HEALTH_WORD_RE = re.compile(rf"\b(?:allerg\w*|intoleran\w*|sensitiv\w*|coeliac|c
 # These can be said about a food someone likes ("yogurt is good for my stomach"), so alone they don't overrule a like.
 WEAK_REACTION_RE = re.compile(r"^(?:stomach|throat|breath\w*)$", re.I)
 PRONOUN_RE = re.compile(r"\b(?:it|them|they|those|these|that)\b", re.I)
+# "I'm allergic to it", "I can't eat them": a ban on a food named earlier in the text.
+BAN_IT_RE = re.compile(r"(?<!not )(?<!never )\b(?:allerg\w*\s+to|(?:intoleran\w*|sensitiv\w*)\s+to|react(?:s|ion)?\s+(?:badly\s+)?to"
+                       r"|(?:can['’]?t|cannot|can\s+not|must\s+not|should\s+not|shouldn['’]?t|not\s+(?:allowed|supposed)\s+to)"
+                       r"\s+(?:eat|have|tolerate|touch))\s+(?:any\s+of\s+|all\s+of\s+|either\s+of\s+)?(?:it|them|those|these|that|this)\b", re.I)
 NO_ALLERGY_RE = re.compile(r"\b(?:no|not|without|any)\b.{0,20}\ballerg|\ballerg\w*\b.{0,20}\bnone\b", re.I)
 NOT_A_PROBLEM_RE = re.compile(r"\bno\s+(?:problems?|issues?)\s+with\b", re.I)
 # Conditions that decide the food rule without naming a food.
@@ -183,14 +188,14 @@ def _vocab_regex():
     return re.compile(rf"\b(?:{alts})(?:s|es)?\b", re.I)
 
 
-@lru_cache(maxsize=1)
+@load_once
 def load_ner():
     from transformers import pipeline
     return pipeline("ner", model=NER_MODEL, aggregation_strategy="simple")
 
 
 # --- spelling mistakes -------------------------------------------------------------------------------
-@lru_cache(maxsize=1)
+@load_once
 def _english_words():
     """Ordinary English words (the NER model's own vocabulary): "break" and "dream" must not become "bread" and "cream"."""
     try:
@@ -433,12 +438,15 @@ def parse_preferences(text, use_ner=True, use_dict=True, allergies=""):
     for cs, ce in _clauses(text):
         clause = text[cs:ce]
         spans = find_food_spans(clause, use_ner, use_dict)
-        if not spans and previous and REACTION_RE.search(clause) and PRONOUN_RE.search(clause):
+        ban = BAN_IT_RE.search(clause)
+        before_ban = [sp for sp in spans if ban and sp[1] <= ban.start()]  # "I love fish and I'm allergic to it"
+        about_it = ban or (not spans and PRONOUN_RE.search(clause) and REACTION_RE.search(clause))
+        if about_it and previous and not before_ban:
             for m in previous:
                 groups = m.groups | set(tag_allergens(m.term))
                 prefs.prefer_terms.discard(m.term)
                 prefs.avoid_terms.discard(m.term)
-                prefs.mentions.append(Mention(m.term, "block", REACTION_RE.search(clause).group(0), m.source, groups, m.flags))
+                prefs.mentions.append(Mention(m.term, "block", about_it.group(0), m.source, groups, m.flags))
                 prefs.block_terms.add(m.term)
                 prefs.block_groups |= groups
                 prefs.block_flags |= m.flags
@@ -451,6 +459,8 @@ def parse_preferences(text, use_ner=True, use_dict=True, allergies=""):
                 term, label, cue = term[:-5], "block", "-free"
             else:
                 label, cue = health_upgrade(clause, s, e, *classify(clause, s, e))
+                if (s, e, src) in before_ban:
+                    label, cue = "block", ban.group(0)
             groups = set(CATEGORY_GROUPS.get(term, set()))
             flags = set(FLAG_WORDS.get(term, set()))
             if label == "block":
@@ -492,7 +502,9 @@ def parse_preferences(text, use_ner=True, use_dict=True, allergies=""):
                     prefs.block_groups |= extra
         # Health wording, but nothing blocked from this clause: say so, so that the person can reword it.
         lowered = clause.lower()
-        blocked_here = any(m.label == "block" and m.term in lowered and _is_real_food(m) for m in prefs.mentions)
+        ban = BAN_IT_RE.search(clause)  # "it" was matched to a food of an earlier clause
+        blocked_here = any(m.label == "block" and (m.term in lowered or (ban and m.cue == ban.group(0))) and _is_real_food(m)
+                           for m in prefs.mentions)
         if (HEALTH_WORD_RE.search(clause) and not NO_ALLERGY_RE.search(clause) and not blocked_here) or UNHANDLED_RE.search(clause):
             prefs.unclear.append(clause.strip())
     prefs.unclear = list(dict.fromkeys(prefs.unclear))

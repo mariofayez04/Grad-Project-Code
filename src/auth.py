@@ -50,11 +50,12 @@ def uses_supabase():
     return settings() is not None
 
 
-def _post(path, body):
+def _post(path, body, token=None, method="POST"):
     """POST to Supabase Auth. Returns (HTTP status, JSON body). Network problems raise AuthError."""
     url, key = settings()
-    request = urllib.request.Request(f"{url}/auth/v1/{path}", data=json.dumps(body).encode(), method="POST",
-                                     headers={"apikey": key, "Content-Type": "application/json"})
+    request = urllib.request.Request(f"{url}/auth/v1/{path}", data=json.dumps(body).encode(), method=method,
+                                     headers={"apikey": key, "Content-Type": "application/json"}
+                                     | ({"Authorization": f"Bearer {token}"} if token else {}))
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
             return response.status, json.loads(response.read() or b"{}")
@@ -96,6 +97,18 @@ def sign_in(email, password):
     if _code(data) in ("invalid_credentials", "invalid_grant") or (status == 400 and not _code(data)):
         return None
     _fail(status, data)
+
+
+def change_password(email, current, new):
+    """Set a new password in Supabase Auth, with the session a fresh sign-in gives."""
+    status, data = _post("token?grant_type=password", {"email": normalize_email(email), "password": current})
+    if status != 200 or not data.get("access_token"):
+        _fail(status, data)
+    status, data = _post("user", {"password": new}, token=data["access_token"], method="PUT")
+    if status != 200:
+        if _code(data) == "same_password":
+            raise AuthError("The new password is the same as the current one.")
+        _fail(status, data)
 
 
 def sign_up(email, password):

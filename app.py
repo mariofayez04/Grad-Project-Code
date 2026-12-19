@@ -20,8 +20,9 @@ from src.auth import MIN_PASSWORD, AuthError, validate_email, validate_password
 from src.calculator import ACTIVITY_LABELS, DEFAULT_MEALS, GOAL_LABELS, MEALS_LABELS, UserProfile, calculate_targets
 from src.config import FOODS_CLEAN
 from src.dishes import ARABIC, load_recipes, recipe_line
-from src.embeddings import FoodEmbeddings
+from src.embeddings import FoodEmbeddings, load_model
 from src.feedback import NEUTRAL_RE, acceptance_rate, choice_foods, food_penalties, next_week_inputs, week_summary
+from src.lazy import warm_up
 from src.nutrients import (HEALTH_MODES, LABELS, MICROS, day_micros, day_warning, filter_modes, fmt, micro_targets,
                            parse_modes, status)
 from src.nutrients import week_summary as nutrient_summary
@@ -40,6 +41,7 @@ GROUP_LABELS = {"milk": "Milk / dairy", "egg": "Egg", "peanut": "Peanut", "tree_
 FLAG_LABELS = {"meat": "Meat (vegetarian)", "pork": "Pork", "alcohol": "Alcohol", "meat_not_fish": "Meat except fish"}
 MEAL_BODY_PX = 385       # height of the food list in every meal card
 TARGET_CHANGE_KCAL = 50   # a new weight changing the calorie target by this much is pointed out
+BIG_EATER_KCAL = 3200    # from here 3 meals a day would have to be huge: more meals are suggested
 TURNED_DOWN_PENALTY = 1.5  # this week's swapped-away / not-chosen foods, in new proposals right away
 TURNED_DOWN_FAMILY = 0.5   # ... and other versions of the same food (e.g. another veal cut)
 SWAP_PAGE = 3            # suggestions shown at a time
@@ -243,7 +245,8 @@ table.tbl { width: 100%; min-width: 720px; border-collapse: collapse; font-size:
 .cmp-grid b { display: block; color: var(--ink); font-size: .95rem; }
 .near { color: var(--green-ink); } .far { color: var(--far); }
 /* Brand, welcome and footer */
-.brand { display: flex; align-items: center; gap: 10px; font-family: var(--heading); font-weight: 700; font-size: 1.2rem; color: var(--ink); }
+.st-key-topbar [data-testid="stMarkdownContainer"]:has(> .brand) { margin-bottom: 0; }
+.brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-family: var(--heading); font-weight: 700; font-size: 1.2rem; color: var(--ink); }
 .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: var(--accent-bg); color: var(--onaccent);
         display: flex; align-items: center; justify-content: center; flex: none; }
 .hero-tag { display: inline-block; padding: 6px 12px; border-radius: 999px; background: var(--green-soft); color: var(--green-ink);
@@ -386,13 +389,24 @@ def go_to(page):
 
 
 # --- cached resources (loaded once per server) -------------------------------------------------------
-@st.cache_resource(show_spinner="Starting up: loading 3,000+ foods and two AI models. After the site has been idle this takes about 30 to 45 seconds; it is quick after that.")
+@st.cache_resource(show_spinner="Opening NutriPlan...")
 def load_resources():
     foods = pd.read_csv(FOODS_CLEAN)
     emb = FoodEmbeddings(foods)
-    load_ner()  # warm up the NER model so the first plan is fast
     db.init_db()  # tables, new columns and security rules; on Postgres it takes a lock, so only here
     return foods, emb
+
+
+@st.cache_resource(show_spinner=False)
+def load_models_in_background():
+    """The AI models are only needed to build a plan or search foods, so no page waits for them. Once per server."""
+    return warm_up(load_ner, load_model)
+
+
+def building_text():
+    """Spinner text for a new plan; right after the server wakes up it also says why the wait is longer."""
+    return "Building your 7-day plan..." + ("" if load_ner.is_loaded() else
+                                            " The site just woke up and its AI model is still loading, so this one takes longer.")
 
 
 @st.cache_data(show_spinner=False)
@@ -440,15 +454,20 @@ def swap_kind(fdc_id, slot):
     return KIND_LABELS.get(comp.name if comp else "", "similar foods")
 
 
-def build_plan(profile, foods, emb, taste_vector=None, penalties=None):
-    """Targets -> parse preferences -> filter foods -> plan. Returns everything needed to save it."""
+def build_plan(profile, foods, emb, taste_vector=None, penalties=None, current=None):
+    """Targets -> parse preferences -> filter foods -> plan. Returns everything needed to save it.
+    current: the plan items of an unfinished week; its answered meals stay and the other meals fit around them."""
     targets = calculate_targets(profile)
     prefs = parse_preferences(profile.preferences_text, allergies=profile.allergies)
-    allowed, _ = apply_to_foods(foods, prefs)
+    allowed, blocked = apply_to_foods(foods, prefs)
+    kept = {}
+    if current is not None:
+        for d, slot in db.answered_meals(current.to_dict("records"), blocked["fdc_id"]):
+            kept.setdefault(d, {})[slot] = current[(current["day_index"] == d) & (current["slot"] == slot)]
     if taste_vector is None:
         taste_vector = taste_from_preferences(prefs)
     seed = random.randint(0, 1_000_000)
-    plan = MealPlanner(allowed, emb, taste_vector, penalties, seed, nutrition=targets).plan_week(targets)
+    plan = MealPlanner(allowed, emb, taste_vector, penalties, seed, nutrition=targets).plan_week(targets, kept)
     return plan, targets, prefs, seed, taste_vector
 
 
@@ -797,6 +816,34 @@ def consent_page(user):
         delete_account(user)
 
 
+def change_password(user):
+    """New password for a signed-in person. Other devices are signed out; this one stays signed in."""
+    if st.session_state.pop("password_changed", False):
+        st.success("Your password is changed. Other devices are signed out.")
+    with st.expander("Change my password"):
+        with st.form("change_password", border=False, clear_on_submit=True):
+            current = st.text_input("Current password", type="password", key="cp_current", autocomplete="current-password")
+            c1, c2 = st.columns(2)
+            new = c1.text_input("New password", type="password", key="cp_new", autocomplete="new-password",
+                                help=f"At least {MIN_PASSWORD} characters.")
+            again = c2.text_input("Repeat new password", type="password", key="cp_again", autocomplete="new-password")
+            ok = st.form_submit_button("Change password", width="stretch", icon=":material/lock_reset:")
+        if not ok:
+            return
+        try:
+            if new != again:
+                raise AuthError("The two new passwords don't match.")
+            result = db.change_password(user["id"], current, new)
+        except AuthError as e:
+            st.error(str(e))
+            return
+        if result == "ok":
+            save_sign_in(user["id"])  # the old sign-in cookie ended with the old password
+            st.session_state.password_changed = True
+            st.rerun()
+        st.error(lock_message(user["email"]) if result == "locked" else "The current password isn't right. Nothing was changed.")
+
+
 def delete_account(user):
     """Permanently remove the account, including its sign-in. Asks for the password, so nobody else at an open
     browser can do it."""
@@ -870,7 +917,7 @@ def top_bar(user, plan):
         p = str(st.query_params.get("p", "plan")).capitalize()
         st.session_state.nav = p if p in PAGES else "Plan"
     with st.container(key="topbar"):
-        brand, nav, right = st.columns([1.1, 3.6, 2.3], vertical_alignment="center")
+        brand, nav, right = st.columns([1.35, 3.55, 2.1], vertical_alignment="center")
         brand.markdown(BRAND, unsafe_allow_html=True)
         with nav:
             page = st.segmented_control("Page", PAGES, required=True, key="nav", label_visibility="collapsed")
@@ -1026,8 +1073,8 @@ def on_answer(plan_id, day_index, slot, key, other, value):
         db.set_meal_eaten(plan_id, day_index, slot, None)
 
 
-def do_swap(item_id, new_item, picker_key):
-    if not db.replace_item(item_id, new_item):
+def do_swap(plan_id, seed, item_id, new_item, picker_key):
+    if not (db.plan_unchanged(plan_id, seed) and db.replace_item(item_id, new_item)):
         # this page showed an older version of the plan (rebuilt or changed in another tab): show the current one
         st.toast("Your plan changed in another tab, so this page now shows the current plan. Nothing was swapped.",
                  icon=":material/sync:")
@@ -1040,14 +1087,14 @@ def next_page(page_key, n_pages):
     st.session_state[page_key] = (st.session_state.get(page_key, 0) + 1) % n_pages
 
 
-def swap_buttons(items, key, picker_key, pick, sodium_room=None):
+def swap_buttons(plan, items, key, picker_key, pick, sodium_room=None):
     foods = load_resources()[0]
     for i, s in enumerate(items):
         title, sub = split_name(s.name)
         salty = sodium_room is not None and item_sodium(s, foods) > sodium_room
         st.button(f"{title} · {s.grams:.0f} g" + (f" · {sub}" if sub else "") + f" · {s.calories:.0f} kcal, P {s.protein_g:.0f}"
                   + (" · takes today over the salt limit" if salty else ""),
-                  key=f"{key}_{i}", on_click=do_swap, args=(pick, s, picker_key), width="stretch")
+                  key=f"{key}_{i}", on_click=do_swap, args=(plan["id"], plan["seed"], pick, s, picker_key), width="stretch")
 
 
 def sodium_room(plan, day, item):
@@ -1093,7 +1140,7 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
             n_pages = -(-len(subs) // SWAP_PAGE)
             page = st.session_state.get(page_key, 0) % n_pages
             st.markdown("**Suggested instead**")
-            swap_buttons(subs[page * SWAP_PAGE:(page + 1) * SWAP_PAGE], f"{key}_opt{page}", key, pick, room)
+            swap_buttons(plan, subs[page * SWAP_PAGE:(page + 1) * SWAP_PAGE], f"{key}_opt{page}", key, pick, room)
             if n_pages > 1:
                 st.button("Back to the first suggestions" if page == n_pages - 1 else
                           f"Show more options ({page + 2} of {n_pages})", type="tertiary",
@@ -1108,7 +1155,7 @@ def swap_food(plan, meal, day, d, slot, preferences_text):
             if not found or best < SEARCH_MIN_MATCH:
                 st.warning(f"No close match for “{query.strip()}” among {swap_kind(int(r.fdc_id), slot)} "
                            "that fit your allergies." + (" Closest ones:" if found else ""))
-            swap_buttons(found, f"{key}_found", key, pick, room)
+            swap_buttons(plan, found, f"{key}_found", key, pick, room)
 
 
 @st.cache_data(show_spinner=False)
@@ -1178,7 +1225,7 @@ def propose(plan, items, day_index, slot, preferences_text):
     current = {sl: [MealItem(**{k: r[k] for k in MealItem.__dataclass_fields__}) for _, r in
                     items[(items["day_index"] == day_index) & (items["slot"] == sl)].iterrows()] for sl in new}
     others = items[(items["day_index"] == day_index) & ~items["slot"].isin(list(new))]
-    st.session_state.proposal = {"plan_id": plan["id"], "day_index": day_index, "slot": slot, "current": current,
+    st.session_state.proposal = {"plan_id": plan["id"], "seed": plan["seed"], "day_index": day_index, "slot": slot, "current": current,
                                  "new": new, "others": others[MACROS].sum().to_dict(), "daily": daily,
                                  "meals": meals_of(plan)}
 
@@ -1220,6 +1267,9 @@ def _version_column(title, meals, others, daily, best, key, n_meals):
 def apply_choice(keep_new):
     """Save the user's pick: replace the meal(s) if the new version was kept, and log the choice for learning."""
     p = st.session_state.pop("proposal")
+    if not db.plan_unchanged(p["plan_id"], p["seed"]):  # rebuilt or finished in another tab, maybe for a new allergy
+        st.session_state.plan_changed = True
+        return
     if keep_new:
         for slot, items in p["new"].items():
             db.replace_meal(p["plan_id"], p["day_index"], DAYS[p["day_index"]], slot, items)
@@ -1339,9 +1389,33 @@ def show_overview(plan, items):
                     f'<tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
 
 
+def switch_meals(user_id, meals):
+    """The "5 meals a day" button: change the profile and rebuild the week."""
+    profile = profile_of(db.get_user(user_id))
+    profile.meals_per_day = meals
+    db.update_user(user_id, profile)
+    new_week_plan(user_id, profile, *load_resources())
+
+
+def suggest_more_meals(plan, user):
+    """3 meals can't hold a very high calorie target in portions people finish: say so and offer 5."""
+    kcal = plan["targets"]["calories"]
+    if kcal < BIG_EATER_KCAL or meals_of(plan) > 3:
+        return
+    with st.container(key="card_more_meals"):
+        st.markdown(f"**{kcal:,} kcal is a lot for 3 meals a day.** Some days will fall short, because the portions would be too "
+                    "big to finish. With 5 meals the same calories fit in normal portions.")
+        if st.button("Switch to 5 meals a day", key="more_meals", icon=":material/autorenew:",
+                     help="Rebuilds this week. Meals you already marked Eaten or Skipped stay as they are."):
+            with st.spinner(building_text()):
+                switch_meals(user["id"], 5)
+            st.rerun()
+
+
 def page_plan(plan, items, user):
     show_hello(user, plan, items)
     show_targets(plan["targets"], plan_micro_targets(plan))
+    suggest_more_meals(plan, user)
     show_understood(plan["prefs"])
     show_week(plan, items)
     show_overview(plan, items)
@@ -1533,7 +1607,7 @@ def show_weight(plan, user_id, foods, emb):
                     f"(this week's plan uses {t['calories']:,} kcal). Next week's plan uses it automatically, or you can "
                     "rebuild this week now. Meals you already marked Eaten or Skipped stay as they are.")
             if st.button("Rebuild this week with my new targets", key="rebuild_week", icon=":material/autorenew:"):
-                with st.spinner("Building your 7-day plan..."):
+                with st.spinner(building_text()):
                     new_week_plan(user_id, profile_of(user), foods, emb)
                 st.rerun()
 
@@ -1643,8 +1717,10 @@ def new_week_plan(user_id, profile, foods, emb):
     "Finish week" (or for the very first plan)."""
     current = db.latest_plan(user_id)
     taste, penalties = learned_inputs(user_id, foods)
-    plan, targets, prefs, seed, taste = build_plan(profile, foods, emb, taste, penalties)
-    if current and not current["finished"]:
+    rebuild = bool(current and not current["finished"])
+    plan, targets, prefs, seed, taste = build_plan(profile, foods, emb, taste, penalties,
+                                                   db.plan_items(current["id"]) if rebuild else None)
+    if rebuild:
         blocked = apply_to_foods(foods, prefs)[1]["fdc_id"]  # answered meals with these foods are rebuilt too
         db.replace_plan(current["id"], plan, targets, prefs, seed, taste, blocked_ids=blocked)
         forget_plan_widgets(current["id"])
@@ -1677,16 +1753,19 @@ def save_profile(submitted, foods, emb):
     """Create the user (new) or update the profile, then build this week's plan and open it."""
     profile, account = submitted
     try:
-        with st.spinner("Building your 7-day plan..."):
+        with st.spinner(building_text()):
             calculate_targets(profile)  # validate before saving anything
             if account is not None:
-                user_id = db.create_user(profile, *account)
+                user_id = db.create_user(profile, *account, day=local_now().date())
             else:
                 user_id = current_user_id()
                 history = db.weight_history(user_id)
                 db.update_user(user_id, profile)
                 if history.empty or abs(history["weight_kg"].iloc[-1] - profile.weight_kg) > 0.05:
-                    db.log_weight(user_id, profile.weight_kg)  # a new weight in the profile is a new entry
+                    # A new weight in the profile is a new entry, on the visitor's own date: the server's clock may
+                    # still be on yesterday, and an entry before the latest one would not count.
+                    today = local_now().date().isoformat()
+                    db.log_weight(user_id, profile.weight_kg, max([today, *history["day"]]))
             new_week_plan(user_id, profile, foods, emb)
         set_user(user_id)
         go_to("Plan")
@@ -1733,12 +1812,16 @@ def main():
         st.markdown(FOOTER, unsafe_allow_html=True)
         return
 
+    if st.session_state.pop("plan_changed", False):
+        st.toast("Your plan changed in another tab, so this page now shows the current plan. Nothing was replaced.",
+                 icon=":material/sync:")
     plan = db.latest_plan(user_id)
     page = top_bar(user, plan)
     if page == "Profile":
         page_header("Your profile", "Your details", "Change anything here and generate a new plan. Your name stays the same.")
         with st.container(key="page_profile"):
             submitted = profile_form(user, plan["targets"] if plan else None)
+            change_password(user)
             delete_account(user)
         if submitted is not None:
             save_profile(submitted, foods, emb)
@@ -1760,3 +1843,4 @@ def main():
 
 
 main()
+load_models_in_background()  # after the page is drawn, so that it shows first

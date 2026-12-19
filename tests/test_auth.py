@@ -17,12 +17,17 @@ class FakeSupabase:
     def __init__(self):
         self.users, self.calls, self.down, self.limited = {}, [], False, False
 
-    def post(self, path, body):
+    def post(self, path, body, token=None, method="POST"):
         self.calls.append(path)
         if self.down:
             raise auth.AuthError("The sign-in service can't be reached right now. Please try again in a minute.")
         if self.limited:
             return 429, {"code": 429, "error_code": "over_request_rate_limit", "msg": "Request rate limit reached"}
+        if path == "user":  # a new password, with the session of a fresh sign-in
+            assert method == "PUT"
+            email = next(e for e, (uid, _) in self.users.items() if token == f"token-{uid}")
+            self.users[email] = (self.users[email][0], body["password"])
+            return 200, {"id": self.users[email][0]}
         email, password = body["email"], body["password"]
         if path == "signup":
             if len(password) < 6:
@@ -33,7 +38,7 @@ class FakeSupabase:
         user = self.users.get(email)
         if user is None or user[1] != password:
             return 400, {"code": 400, "error_code": "invalid_credentials", "msg": "Invalid login credentials"}
-        return 200, {"access_token": "token", "user": {"id": user[0], "email": email}}
+        return 200, {"access_token": f"token-{user[0]}", "user": {"id": user[0], "email": email}}
 
 
 @pytest.fixture()
@@ -162,3 +167,13 @@ def test_delete_on_this_pc_leaves_supabase_alone(supabase):
     uid = db.create_user(person(), "mona@example.com", PASSWORD)
     db.delete_user(uid)                                                # SQLite: no auth schema to touch
     assert db.get_user(uid) is None
+
+
+def test_change_password_in_supabase(supabase):
+    uid = db.create_user(person(), "mona@example.com", PASSWORD)
+    assert db.change_password(uid, "wrong-password", "new-plate-88") == "wrong"
+    assert db.change_password(uid, PASSWORD, "new-plate-88") == "ok"
+    assert db.verify_login("mona@example.com", "new-plate-88") == ("ok", uid)
+    assert db.verify_login("mona@example.com", PASSWORD)[0] == "wrong"
+    with db.connect() as con:
+        assert con.execute("SELECT password_hash FROM users WHERE id = ?", (uid,)).fetchone()["password_hash"] is None

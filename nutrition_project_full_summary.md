@@ -1056,3 +1056,17 @@ A code review plus a second model's review gave a list of 21 points, fixed one g
 **Supabase check (`python -m src.check_supabase`):** read-only (the connection refuses writes) and prints no personal data. 17 checks: tables and columns (SCHEMA + MIGRATIONS, so the new `shopping_ticked` too), indexes, row level security, no public read access for `anon` / `authenticated`, no orphan meals or plans, at most one open week per user, every email account can sign in, no test accounts, valid shopping ticks. Tested on a throwaway Postgres 17: 17 of 17 pass on a healthy database, and a dropped column or disabled row level security fails with exit code 1. **Not yet run on the real Supabase:** its connection string isn't on this PC (set it in a terminal, then run the command).
 
 **Tests:** `test_rebuild_keeps_eaten_and_skipped_meals`, `test_rebuild_replaces_an_answered_meal_with_a_blocked_food`, `test_swap_of_a_food_that_is_gone_changes_nothing`; two older tests now expect answered meals to stay. 347 pass. Not yet committed or pushed.
+
+### 17.22 Third review: startup, five bugs and three improvements (2026-12-20)
+
+1. **Slow start.** Every time the server woke up, all pages waited for PyTorch, Transformers and the NER model. Now `load_resources` only reads the foods and vectors and sets up the database; `src/lazy.py` loads both models in a background thread after the first page is drawn. One lock makes sure a model is never loaded twice. A plan built before the models are ready waits for them and says so.
+2. **Old tab, new allergy.** A "New meal" comparison or a swap left open in another tab could save foods chosen before an allergy was added. `db.plan_unchanged` (plan seed + finished) now stops it, and the page shows the current plan.
+3. **"I love fish but I'm allergic to it"** blocks fish (`BAN_IT_RE`); it used to block the word "it".
+4. **Empty meals.** In low-salt mode without Egyptian dishes, 26 of 280 days missed a meal, because the one-bean-or-soy-food-per-meal rule turned down every combination. `plan_meal` then looks again without the clashing foods: 0 of 280. Plans that were fine before are unchanged (6 profiles compared, food by food).
+5. **Very high targets with 3 meals** (from 3,200 kcal) can't be met in portions people finish, so the Plan page says so and offers "Switch to 5 meals a day".
+6. **Weight after midnight.** A new weight in the profile is saved on the visitor's own date, never before the latest entry.
+7. **Improvements:** "Change my password" on the Profile page (signs out other devices); more room for the logo in the top bar; a rebuilt week plans its other meals around the ones already marked, so days stay on target after going to fewer meals.
+
+**Known and left as it is:** allergies typed in Arabic are not read, and the app does not warn about it (the checklist works). There is no "Forgot password": it needs an email service connected to Supabase.
+
+**Tests:** 367 pass (20 new: `tests/test_startup.py`, `tests/test_third_review.py`, one in `tests/test_auth.py`). Parser answers on 152 evaluation sentences are unchanged.

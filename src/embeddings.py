@@ -8,12 +8,12 @@ Build:  python -m src.embeddings
 """
 import re
 import sys
-from functools import lru_cache
 
 import numpy as np
 import pandas as pd
 
 from src.config import EMBED_MODEL, EMBEDDING_IDS, EMBEDDINGS, FOODS_CLEAN
+from src.lazy import load_once
 
 # USDA wording that says nothing about what the food is like.
 NOISE = [
@@ -38,7 +38,7 @@ def embed_text(description, category=None):
     return text
 
 
-@lru_cache(maxsize=1)
+@load_once
 def load_model():
     from sentence_transformers import SentenceTransformer
     return SentenceTransformer(EMBED_MODEL)

@@ -358,10 +358,11 @@ def _unique_violation(error):
     return AuthError("This name is already used by a profile on this computer. Please add your surname.")
 
 
-def create_user(profile, email, password):
+def create_user(profile, email, password, day=None):
     """New user who signs in with this email and password (Supabase Auth on the live site, see src/auth.py).
     Raises AuthError (a ValueError) when the email or password won't do or the email is taken.
-    The sign-up form only gets here once the person has ticked the consent box, so consent is recorded now."""
+    The sign-up form only gets here once the person has ticked the consent box, so consent is recorded now.
+    day: the visitor's own date, for the first weight entry."""
     email = auth.normalize_email(email)
     auth.validate_email(email)
     auth.validate_password(password)
@@ -380,7 +381,7 @@ def create_user(profile, email, password):
         if problem:
             raise problem from e
         raise
-    log_weight(user_id, profile.weight_kg)
+    log_weight(user_id, profile.weight_kg, day)
     record_consent(user_id)
     return user_id
 
@@ -504,6 +505,30 @@ def set_credentials(user_id, email, password):
         raise
 
 
+def change_password(user_id, current, new):
+    """A signed-in person picks a new password. The current one is checked first (with the same lock as signing in).
+    Returns verify_login's status: "ok" when it was changed. Every other device is signed out. May raise AuthError."""
+    auth.validate_password(new)
+    with connect() as con:
+        row = con.execute("SELECT email, auth_id FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None or not row["email"]:
+        return "wrong"
+    if new == current:
+        raise AuthError("The new password is the same as the current one.")
+    status, uid = verify_login(row["email"], current)
+    if status != "ok" or uid != user_id:
+        return "wrong" if status == "ok" else status
+    if row["auth_id"]:
+        auth.change_password(row["email"], current, new)
+    else:
+        fields = _password_fields(new)
+        with connect() as con:
+            con.execute("UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?",
+                        (fields["password_hash"], fields["password_salt"], _now(), user_id))
+    end_sessions(user_id)
+    return "ok"
+
+
 def has_legacy_profiles():
     """Are there profiles from before email sign-in (name + PIN)? The sign-in form then says how to use them."""
     with connect() as con:
@@ -601,6 +626,24 @@ def save_plan(user_id, plan, targets, prefs, seed=None, taste_vector=None):
         return plan_id
 
 
+def answered_meals(items, blocked_ids=()):
+    """{(day_index, slot)} of the meals marked Eaten or Skipped that a rebuilt week keeps: those without a food in
+    blocked_ids. items: rows with day_index, slot, fdc_id, eaten."""
+    blocked, meals = {int(i) for i in blocked_ids}, {}
+    for r in items:
+        meals.setdefault((int(r["day_index"]), r["slot"]), []).append(r)
+    return {m for m, rows in meals.items()
+            if all(pd.notna(r["eaten"]) for r in rows) and not any(int(r["fdc_id"]) in blocked for r in rows)}
+
+
+def plan_unchanged(plan_id, seed):
+    """Is this still the week a page was drawn from? Rebuilding a week gives it a new seed, and a finished week is
+    closed. A page in another tab must not save foods chosen for the old version: they may hold a new allergy."""
+    with connect() as con:
+        row = con.execute("SELECT seed, finished FROM plans WHERE id = ?", (plan_id,)).fetchone()
+    return row is not None and not row["finished"] and row["seed"] == seed
+
+
 def replace_plan(plan_id, plan, targets, prefs, seed=None, taste_vector=None, blocked_ids=()):
     """Put a new WeekPlan into an existing (unfinished) plan: same id and week number, new targets, foods and
     answers. Used when the person rebuilds this week (new profile, new weight, new allergies). Only "Finish week"
@@ -614,14 +657,9 @@ def replace_plan(plan_id, plan, targets, prefs, seed=None, taste_vector=None, bl
                     (seed, json.dumps(asdict(targets)), json.dumps(prefs.summary()),
                      None if taste_vector is None else np.asarray(taste_vector, dtype=np.float32).tobytes(), plan_id))
         rows = con.execute("SELECT day_index, slot, fdc_id, eaten FROM plan_items WHERE plan_id = ?", (plan_id,)).fetchall()
-        blocked = {int(i) for i in blocked_ids}
-        meals = {}
-        for r in rows:
-            meals.setdefault((int(r["day_index"]), r["slot"]), []).append(r)
-        answered = {m for m, items in meals.items()
-                    if all(r["eaten"] is not None for r in items) and not any(int(r["fdc_id"]) in blocked for r in items)}
+        answered = answered_meals(rows, blocked_ids)
         con.executemany("DELETE FROM plan_items WHERE plan_id = ? AND day_index = ? AND slot = ?",
-                        [(plan_id, d, sl) for d, sl in meals if (d, sl) not in answered])
+                        [(plan_id, d, sl) for d, sl in {(int(r["day_index"]), r["slot"]) for r in rows} - answered])
         con.executemany(
             "INSERT INTO plan_items (plan_id, day_index, day, slot, fdc_id, name, grams, calories, protein_g, carbs_g, fat_g) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
