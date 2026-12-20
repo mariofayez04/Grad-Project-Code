@@ -136,7 +136,8 @@ def test_big_eater_is_offered_more_meals(account, foods, emb):
     items, saved = db.plan_items(pid), db.latest_plan(uid)
     assert db.get_user(uid)["meals_per_day"] == 5 and saved["targets"]["meals_per_day"] == 5
     assert (items.groupby("day_index")["slot"].nunique() == 5).all()
-    assert (items.groupby("day_index")["calories"].sum() > 0.9 * targets.calories).all()
+    share = items.groupby("day_index")["calories"].sum() / targets.calories  # a random week: one day may be a bit lower
+    assert share.mean() > 0.94 and share.min() > 0.85  # with 3 meals: 0.91 and 0.80
     assert not [b for b in at.button if b.label.startswith("Switch to 5")]
 
 
