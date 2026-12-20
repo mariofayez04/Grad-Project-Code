@@ -1067,6 +1067,21 @@ A code review plus a second model's review gave a list of 21 points, fixed one g
 6. **Weight after midnight.** A new weight in the profile is saved on the visitor's own date, never before the latest entry.
 7. **Improvements:** "Change my password" on the Profile page (signs out other devices); more room for the logo in the top bar; a rebuilt week plans its other meals around the ones already marked, so days stay on target after going to fewer meals.
 
-**Known and left as it is:** allergies typed in Arabic are not read, and the app does not warn about it (the checklist works). There is no "Forgot password": it needs an email service connected to Supabase.
+**Known and left as it is:** there is no "Forgot password": it needs an email service connected to Supabase.
 
 **Tests:** 367 pass (20 new: `tests/test_startup.py`, `tests/test_third_review.py`, one in `tests/test_auth.py`). Parser answers on 152 evaluation sentences are unchanged.
+
+### 17.23 Allergy wording (2026-12-20)
+
+Found in the final review by trying 229 sentences; fixed in `src/parser.py`:
+
+- "I love shrimp, which I'm allergic to", "I love fish but I'm allergic", "shrimp which I can't eat": the food is now blocked (`BAN_END_RE`). It used to be served.
+- "I'm not allergic to anything except eggs", "no allergies except milk": the food is blocked (`ALLERGY_EXCEPT_RE`). It was only shown less often.
+- "can't drink" works like "can't eat".
+- "I'm allergic to everything except rice": rice is what the person eats (`ONLY_EATS_RE`), and the app still asks to check it.
+- The model tagged "I'm" as a food ("i m" under Never included): dropped.
+- Arabic text is still not read, but the Plan page now says so, in English and Arabic.
+
+The answers on the evaluation sentences did not change, so the results in the report stay valid. 387 tests pass (20 new: `tests/test_allergy_wording.py`).
+
+**Known:** about a third of days in vegan plans are 10% or more under the calorie target (13 of 35 in a check). On the Nutrients page a nutrient can say "A little under" while its average is above the target, because the label depends on the number of days on target.

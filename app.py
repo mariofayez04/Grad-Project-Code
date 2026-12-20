@@ -26,7 +26,7 @@ from src.lazy import warm_up
 from src.nutrients import (HEALTH_MODES, LABELS, MICROS, day_micros, day_warning, filter_modes, fmt, micro_targets,
                            parse_modes, status)
 from src.nutrients import week_summary as nutrient_summary
-from src.parser import apply_to_foods, load_ner, parse_preferences
+from src.parser import ARABIC_RE, apply_to_foods, load_ner, parse_preferences
 from src.planner import (DAYS, EGYPTIAN_OPTIONS, MACROS, MealItem, MealPlanner, component_of, daily_targets, item_sodium,
                          plan_slots, search_swap, slot_label, split_name, swap_options, taste_from_preferences)
 from src.progress import expected_line, expected_weekly_change, pace_warning, weekly_rate
@@ -1056,6 +1056,11 @@ def show_understood(prefs):
                     + box("less", "var(--muted)", "Less often", prefs["avoid"], "chip-less")
                     + box("more", "var(--green)", "More often", prefs["prefer"], "chip-more") + "</div>", unsafe_allow_html=True)
         for clause in prefs.get("unclear", []):
+            if ARABIC_RE.search(clause):
+                st.warning(f'I can only read English, so this part was **not used**: "{clause}". If it is about an allergy, tick it '
+                           "in the allergy list or write it in English under Edit preferences.\n\n"
+                           "أقرأ الإنجليزية فقط، لذلك لم يُستخدم هذا الجزء. إذا كانت لديك حساسية، فاخترها من قائمة الحساسية أو اكتبها بالإنجليزية.")
+                continue
             st.warning(f'Please check this one: "{clause}". I could not tell what you mean, so nothing was left out because of '
                        'it. If it is an allergy or a health matter, write it like "I\'m allergic to peanuts" under '
                        "Edit preferences, and follow your doctor's advice.")
